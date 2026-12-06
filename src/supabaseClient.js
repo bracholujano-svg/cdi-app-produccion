@@ -43,4 +43,74 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     autoRefreshToken: true,
     detectSessionInUrl: false,
   },
+  realtime: {
+    params: { eventsPerSecond: 5 },
+    reconnectAfterMs: (tries) => Math.min(30000, 1000 * Math.pow(2, Math.min(tries, 5))),
+  },
 });
+
+/**
+ * Desconecta de forma segura todos los canales y el socket Realtime activo (ej. al cerrar sesión o quedar offline).
+ */
+export const disconnectAllSupabaseRealtime = () => {
+  try {
+    supabase.removeAllChannels();
+    if (supabase.realtime && typeof supabase.realtime.disconnect === 'function') {
+      supabase.realtime.disconnect();
+    }
+  } catch (_) {}
+};
+
+/**
+ * Clasifica errores de PostgREST / red / RLS para aplicar el fallback o backoff adecuado sin saturar la consola.
+ * @returns {'NETWORK' | 'AUTH_RLS' | 'MISSING_COLUMN' | 'OTHER'}
+ */
+export const classifySupabaseError = (err) => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return 'NETWORK';
+  }
+  if (!err) return 'OTHER';
+  const status = Number(err.status || err.statusCode || 0);
+  const code = String(err.code || '').toUpperCase();
+  const msg = String(err.message || err.details || err.hint || err || '').toLowerCase();
+
+  if (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed') ||
+    msg.includes('err_name_not_resolved') ||
+    msg.includes('network request failed') ||
+    msg.includes('aborterror')
+  ) {
+    return 'NETWORK';
+  }
+
+  if (
+    status === 401 ||
+    status === 403 ||
+    code === '42501' ||
+    code === 'PGRST301' ||
+    code === 'PGRST302' ||
+    msg.includes('row-level security') ||
+    msg.includes('permission denied') ||
+    msg.includes('jwt') ||
+    msg.includes('unauthorized')
+  ) {
+    return 'AUTH_RLS';
+  }
+
+  if (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    code === 'PGRST100' ||
+    (status === 400 &&
+      (msg.includes('column') ||
+        msg.includes('does not exist') ||
+        msg.includes('schema cache') ||
+        msg.includes('updated_at')))
+  ) {
+    return 'MISSING_COLUMN';
+  }
+
+  return 'OTHER';
+};

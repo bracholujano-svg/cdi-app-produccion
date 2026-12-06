@@ -5,6 +5,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { CONFIG_PROCESOS, AREAS_RECEPCION } from '../../utils/constants';
 import { printDispatchLabelsOrSheet, copyBlueprintQrToClipboard, downloadBlueprintQrPng } from '../../utils/colorQrHelper';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 
 const GroupDetailsModal = ({ activeGroupObj, handleImageUpload, addShiftNote, toggleMic, isListening, activeDictationTarget }) => {
   const [currentPage, setCurrentPage] = React.useState(1);
@@ -50,7 +51,6 @@ const GroupDetailsModal = ({ activeGroupObj, handleImageUpload, addShiftNote, to
 
   const filteredProducts = useMemo(() => {
       if (!activeGroupObj || !activeGroupObj.products) return [];
-      const st = debouncedItemSearch.toLowerCase().trim();
       
       let prods = activeGroupObj.products;
       if (areaFilter === 'Todas' || areaFilter === 'Administrador / Todos') {
@@ -71,10 +71,17 @@ const GroupDetailsModal = ({ activeGroupObj, handleImageUpload, addShiftNote, to
           prods = Object.values(grouped);
       }
 
-      if (!st) return prods;
-      return prods.filter(p => {
-          return (p.codArticulo || "").toLowerCase().includes(st) || (p.nombre || "").toLowerCase().includes(st);
-      });
+      if (!debouncedItemSearch.trim()) return prods;
+      return prods.filter(p =>
+          matchesFlexibleSearch(debouncedItemSearch, [
+              p.codArticulo,
+              p.nombre,
+              p.areaActual,
+              p.estadoInterno,
+              p.categoria,
+              p.programador
+          ])
+      );
   }, [activeGroupObj, debouncedItemSearch, areaFilter]);
 
   const sortedProducts = useMemo(() => {

@@ -17,7 +17,7 @@ function OrderGrid({
     onOpenMaterialsAlert
 }) {
     return (
-        <main className="w-full px-4 md:px-8 p-4 md:p-6 min-h-screen flex flex-col">
+        <div className="w-full px-4 md:px-8 p-4 md:p-6 min-h-screen flex flex-col">
             <div className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 ${gridColsClass} gap-4 md:gap-5 flex-1 content-start`}>
                 {paginatedGroups.map(group => {
                     const pKey = String(group.pedidoNum || 'S/N').trim();
@@ -64,7 +64,7 @@ function OrderGrid({
                     </button>
                 </div>
             )}
-        </main>
+        </div>
     );
 }
 

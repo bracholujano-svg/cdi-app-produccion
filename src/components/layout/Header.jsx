@@ -190,6 +190,9 @@ const Header = () => {
               <img
                 src="/cdi-logo.png"
                 alt="CDI Exhibiciones"
+                width="400"
+                height="332"
+                fetchPriority="high"
                 className="h-12 w-auto object-contain drop-shadow-[0_2px_6px_rgba(15,23,42,0.22)] shrink-0"
               />
               <div className="flex flex-col">

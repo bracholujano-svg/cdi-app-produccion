@@ -47,13 +47,15 @@ const Sidebar = () => {
 
   useEffect(() => {
     if (supervisorProfile?.area?.toUpperCase().includes('ADMIN') || supervisorProfile?.area?.toUpperCase().includes('SUPERVISOR')) {
+      let isMounted = true;
       const fetchPending = async () => {
+        if (!isMounted || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
         try {
           const { count } = await supabase.from('colores_aprobados')
             .select('*', { count: 'exact', head: true })
             .eq('estado_aprobacion', 'pendiente_revision');
-          setPendingEtpCount(count || 0);
-        } catch(e){}
+          if (isMounted) setPendingEtpCount(count || 0);
+        } catch (e) {}
       };
       fetchPending();
       let channel = null;
@@ -66,6 +68,7 @@ const Sidebar = () => {
       };
 
       const setupFormulasChannel = () => {
+        if (!isMounted || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
         cleanupFormulasChannel();
         channel = supabase.channel('formulas_changes')
           .on('postgres_changes', { event: '*', schema: 'public', table: 'colores_aprobados' }, fetchPending)
@@ -74,13 +77,19 @@ const Sidebar = () => {
 
       setupFormulasChannel();
 
+      const handleOnline = () => {
+        setupFormulasChannel();
+        fetchPending();
+      };
+      const handleOffline = () => {
+        cleanupFormulasChannel();
+      };
       const handlePageShow = (event) => {
         if (event?.persisted) {
           setupFormulasChannel();
           fetchPending();
         }
       };
-
       const handlePageHide = (event) => {
         if (event?.persisted) {
           cleanupFormulasChannel();
@@ -88,13 +97,18 @@ const Sidebar = () => {
       };
 
       if (typeof window !== 'undefined') {
+        window.addEventListener('online', handleOnline);
+        window.addEventListener('offline', handleOffline);
         window.addEventListener('pageshow', handlePageShow);
         window.addEventListener('pagehide', handlePageHide);
       }
 
       return () => {
+        isMounted = false;
         cleanupFormulasChannel();
         if (typeof window !== 'undefined') {
+          window.removeEventListener('online', handleOnline);
+          window.removeEventListener('offline', handleOffline);
           window.removeEventListener('pageshow', handlePageShow);
           window.removeEventListener('pagehide', handlePageHide);
         }
@@ -231,6 +245,8 @@ const Sidebar = () => {
             <img
               src="/cdi-logo.png"
               alt="CDI Exhibiciones"
+              width="400"
+              height="332"
               className="h-12 w-auto object-contain drop-shadow-md shrink-0"
             />
             <div className="min-w-0">

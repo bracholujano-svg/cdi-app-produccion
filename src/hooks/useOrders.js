@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import localforage from 'localforage';
 import CryptoJS from 'crypto-js';
-import { supabase } from '../supabaseClient';
+import { supabase, classifySupabaseError } from '../supabaseClient';
 import { deepSanitize, formatSafeErrorMessage } from '../utils/security';
 import { sanitizeOrderPayload, sanitizeAlertPayload } from '../utils/inputSecurity';
 
@@ -488,7 +488,7 @@ export const isUnassignedErpBulkImport = (orderObj) => {
     return !hasPlantMoves;
 };
 
-export const useOrders = () => {
+export const useOrders = (hasAuthenticatedUser = false) => {
     const [orders, setOrders] = useState([]);
     const [coordinationAlerts, setCoordinationAlerts] = useState([]);
     const [isSyncingOrders, setIsSyncingOrders] = useState(false);
@@ -514,6 +514,11 @@ export const useOrders = () => {
     const unsupportedOptionalErpColsRef = useRef(false);
     const rejectedSyncIdsRef = useRef(new Set());
     const pushedPackingSignaturesRef = useRef(new Set());
+    const syncBackoffAttemptRef = useRef(0);
+    const syncBackoffUntilRef = useRef(0);
+    const wsReconnectAttemptRef = useRef(0);
+    const wsReconnectTimerRef = useRef(null);
+    const isSettingUpChannelsRef = useRef(false);
 
     const persistOrdersToCache = useCallback((nextOrders, updateSyncTimestamp = true) => {
         const safeList = Array.isArray(nextOrders) ? nextOrders : [];
@@ -1013,6 +1018,17 @@ export const useOrders = () => {
     };
 
     useEffect(() => {
+        if (!hasAuthenticatedUser) {
+            triggerDeltaSyncRef.current = null;
+            liveBroadcastChannelRef.current = null;
+            if (wsReconnectTimerRef.current) {
+                clearTimeout(wsReconnectTimerRef.current);
+                wsReconnectTimerRef.current = null;
+            }
+            setIsSyncingOrders(false);
+            return undefined;
+        }
+
         let isMounted = true;
         let isFetchingProduccion = false;
         let lastFetchProduccionAt = 0;
@@ -1137,15 +1153,39 @@ export const useOrders = () => {
             } catch (_) {}
         };
 
-        // 2. Sincronización Híbrida Cache-First + Delta Sync (con fallback ligero de activos si no existe `updated_at`)
+        // 2. Sincronización Híbrida Cache-First + Delta Sync (con fallback ligero, backoff y candado de sesión)
         const fetchProduccion = async (force = false) => {
             const now = Date.now();
-            if (isFetchingProduccion) return { skipped: true };
+            if (!hasAuthenticatedUser || isFetchingProduccion) return { skipped: true };
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                if (isMounted) setRealtimeStatus('OFFLINE');
+                return { skipped: true, offline: true };
+            }
+            if (!force && syncBackoffUntilRef.current > now) {
+                return { skipped: true, backoff: true };
+            }
             if (!force && lastFetchProduccionAt > 0 && now - lastFetchProduccionAt < 120000) {
                 return { skipped: true };
             }
             isFetchingProduccion = true;
             if (isMounted) setIsSyncingOrders(true);
+
+            const applySyncBackoff = (kind, contextLabel, errObj) => {
+                if (kind === 'NETWORK') {
+                    const attempt = Math.min(syncBackoffAttemptRef.current, 5);
+                    const delay = Math.min(60000, 2000 * Math.pow(2, attempt));
+                    syncBackoffAttemptRef.current = attempt + 1;
+                    syncBackoffUntilRef.current = Date.now() + delay;
+                    if (isMounted) setRealtimeStatus('OFFLINE');
+                    return true;
+                }
+                if (kind === 'AUTH_RLS') {
+                    syncBackoffUntilRef.current = Date.now() + 60000;
+                    console.warn(contextLabel, errObj?.code || errObj?.status || errObj?.message || 'RLS/Auth');
+                    return true;
+                }
+                return false;
+            };
 
             try {
                 // Bloqueo estricto sin sesión: evitar consultas 401/403 en pantalla de login con persistSession: false
@@ -1189,6 +1229,7 @@ export const useOrders = () => {
                 let autoImportedIdsToPurge = [];
                 let isFullSync = false;
                 let syncMode = 'FULL';
+                let abortedByNetworkOrRls = false;
 
                 if (hasValidDeltaWindow) {
                     // Margen de 5s para tolerar pequeñas diferencias de reloj cliente/servidor
@@ -1204,11 +1245,15 @@ export const useOrders = () => {
                                 .limit(1000);
 
                             if (deltaErr) {
-                                if (isMissingColumnError(deltaErr, 'updated_at')) {
+                                const errKind = classifySupabaseError(deltaErr);
+                                if (errKind === 'MISSING_COLUMN' || isMissingColumnError(deltaErr, 'updated_at')) {
                                     persistMissingUpdatedAtTable(missingUpdatedAtTablesRef, 'produccion_pedidos');
                                     useActiveLightFallback = true;
+                                } else if (applySyncBackoff(errKind, 'Aviso Delta Sync produccion_pedidos (reintento diferido):', deltaErr)) {
+                                    abortedByNetworkOrRls = true;
                                 } else {
-                                    logPostgrestError('RLS/Delta Error Pedidos:', deltaErr);
+                                    console.warn('Aviso consulta delta produccion_pedidos, usando fallback activo:', deltaErr?.message);
+                                    useActiveLightFallback = true;
                                 }
                             } else {
                                 syncMode = 'DELTA';
@@ -1218,17 +1263,21 @@ export const useOrders = () => {
                                 finalOrders = upsertById(cachedOrders, parsed.validPlantOrders);
                             }
                         } catch (errDelta) {
-                            if (isMissingColumnError(errDelta, 'updated_at')) {
+                            const errKind = classifySupabaseError(errDelta);
+                            if (errKind === 'MISSING_COLUMN' || isMissingColumnError(errDelta, 'updated_at')) {
                                 persistMissingUpdatedAtTable(missingUpdatedAtTablesRef, 'produccion_pedidos');
                                 useActiveLightFallback = true;
+                            } else if (applySyncBackoff(errKind, 'Aviso excepción Delta Sync produccion_pedidos:', errDelta)) {
+                                abortedByNetworkOrRls = true;
                             } else {
-                                logPostgrestError('Error en consulta delta produccion_pedidos:', errDelta);
+                                console.warn('Aviso excepción delta produccion_pedidos, usando fallback activo:', errDelta?.message);
+                                useActiveLightFallback = true;
                             }
                         }
                     }
 
                     // Fallback seguro si `updated_at` aún no existe en la tabla: carga ligera SOLO de pedidos activos (excluye DESPACHADO)
-                    if (useActiveLightFallback) {
+                    if (!abortedByNetworkOrRls && useActiveLightFallback) {
                         syncMode = 'ACTIVE_FALLBACK';
                         let activeRows = [];
                         let from = 0;
@@ -1244,7 +1293,12 @@ export const useOrders = () => {
                                 .range(from, from + step - 1);
 
                             if (eActive) {
-                                console.warn('Aviso fallback ligero pedidos activos:', eActive.message);
+                                const errKind = classifySupabaseError(eActive);
+                                if (applySyncBackoff(errKind, 'Aviso fallback ligero pedidos activos:', eActive)) {
+                                    abortedByNetworkOrRls = true;
+                                } else {
+                                    console.warn('Aviso fallback ligero pedidos activos:', eActive.message);
+                                }
                                 hasMore = false;
                             } else if (!batchData || batchData.length === 0) {
                                 hasMore = false;
@@ -1255,38 +1309,40 @@ export const useOrders = () => {
                             }
                         }
 
-                        const parsedActive = parsePedidosRows(activeRows);
-                        remotePackingListsFromPedidos = parsedActive.remotePackingListsFromPedidos;
-                        autoImportedIdsToPurge = parsedActive.autoImportedIdsToPurge;
+                        if (!abortedByNetworkOrRls) {
+                            const parsedActive = parsePedidosRows(activeRows);
+                            remotePackingListsFromPedidos = parsedActive.remotePackingListsFromPedidos;
+                            autoImportedIdsToPurge = parsedActive.autoImportedIdsToPurge;
 
-                        const activeRemoteIds = new Set(parsedActive.validPlantOrders.map(o => o.id));
-                        // Detectar si algún pedido previamente activo en caché fue despachado o borrado (consulta puntual por IDs)
-                        const missingActiveIds = cachedOrders
-                            .filter(o => o && isValidUuid(o.id) && o.estadoInterno !== 'DESPACHADO' && !activeRemoteIds.has(o.id))
-                            .map(o => o.id)
-                            .slice(0, 100);
+                            const activeRemoteIds = new Set(parsedActive.validPlantOrders.map(o => o.id));
+                            // Detectar si algún pedido previamente activo en caché fue despachado o borrado (consulta puntual por IDs)
+                            const missingActiveIds = cachedOrders
+                                .filter(o => o && isValidUuid(o.id) && o.estadoInterno !== 'DESPACHADO' && !activeRemoteIds.has(o.id))
+                                .map(o => o.id)
+                                .slice(0, 100);
 
-                        let reconciledUpdates = [];
-                        const deletedIds = new Set();
-                        if (missingActiveIds.length > 0) {
-                            try {
-                                const { data: checkedRows } = await supabase
-                                    .from('produccion_pedidos')
-                                    .select('id, pedido_num, codigo_item, cliente, data_completa')
-                                    .in('id', missingActiveIds);
-                                const foundMap = new Map((checkedRows || []).map(r => [r.id, r]));
-                                missingActiveIds.forEach(id => {
-                                    if (!foundMap.has(id)) deletedIds.add(id);
-                                });
-                                reconciledUpdates = parsePedidosRows(checkedRows || []).validPlantOrders;
-                            } catch (_) {}
+                            let reconciledUpdates = [];
+                            const deletedIds = new Set();
+                            if (missingActiveIds.length > 0) {
+                                try {
+                                    const { data: checkedRows } = await supabase
+                                        .from('produccion_pedidos')
+                                        .select('id, pedido_num, codigo_item, cliente, data_completa')
+                                        .in('id', missingActiveIds);
+                                    const foundMap = new Map((checkedRows || []).map(r => [r.id, r]));
+                                    missingActiveIds.forEach(id => {
+                                        if (!foundMap.has(id)) deletedIds.add(id);
+                                    });
+                                    reconciledUpdates = parsePedidosRows(checkedRows || []).validPlantOrders;
+                                } catch (_) {}
+                            }
+
+                            const baseWithoutDeleted = cachedOrders.filter(o => o && !deletedIds.has(o.id));
+                            finalOrders = upsertById(
+                                upsertById(baseWithoutDeleted, reconciledUpdates),
+                                parsedActive.validPlantOrders
+                            );
                         }
-
-                        const baseWithoutDeleted = cachedOrders.filter(o => o && !deletedIds.has(o.id));
-                        finalOrders = upsertById(
-                            upsertById(baseWithoutDeleted, reconciledUpdates),
-                            parsedActive.validPlantOrders
-                        );
                     }
                 } else {
                     // Carga inicial sin caché o caché con más de 24 horas
@@ -1305,7 +1361,12 @@ export const useOrders = () => {
                             .range(from, from + step - 1);
 
                         if (e1) {
-                            console.error('RLS Error Pedidos:', e1);
+                            const errKind = classifySupabaseError(e1);
+                            if (applySyncBackoff(errKind, 'Aviso carga inicial Pedidos (reintento diferido):', e1)) {
+                                abortedByNetworkOrRls = true;
+                            } else {
+                                console.warn('Aviso carga Pedidos:', e1?.message || e1);
+                            }
                             hasMore = false;
                         } else if (!batchData || batchData.length === 0) {
                             hasMore = false;
@@ -1316,10 +1377,16 @@ export const useOrders = () => {
                         }
                     }
 
-                    const parsedFull = parsePedidosRows(allPedidosRows);
-                    finalOrders = parsedFull.validPlantOrders;
-                    remotePackingListsFromPedidos = parsedFull.remotePackingListsFromPedidos;
-                    autoImportedIdsToPurge = parsedFull.autoImportedIdsToPurge;
+                    if (!abortedByNetworkOrRls) {
+                        const parsedFull = parsePedidosRows(allPedidosRows);
+                        finalOrders = parsedFull.validPlantOrders;
+                        remotePackingListsFromPedidos = parsedFull.remotePackingListsFromPedidos;
+                        autoImportedIdsToPurge = parsedFull.autoImportedIdsToPurge;
+                    }
+                }
+
+                if (abortedByNetworkOrRls) {
+                    return { mode: 'BACKOFF_SKIPPED', count: finalOrders.length };
                 }
 
                 if (isMounted) {
@@ -1409,9 +1476,19 @@ export const useOrders = () => {
                 }
 
                 lastFetchProduccionAt = Date.now();
+                syncBackoffAttemptRef.current = 0;
+                syncBackoffUntilRef.current = 0;
                 return { mode: syncMode, count: finalOrders.length };
             } catch (err) {
-                console.error('Error fetching produccion:', err);
+                const errKind = classifySupabaseError(err);
+                if (errKind === 'NETWORK') {
+                    const attempt = Math.min(syncBackoffAttemptRef.current, 5);
+                    syncBackoffAttemptRef.current = attempt + 1;
+                    syncBackoffUntilRef.current = Date.now() + Math.min(60000, 2000 * Math.pow(2, attempt));
+                    if (isMounted) setRealtimeStatus('OFFLINE');
+                } else {
+                    console.warn('Aviso al sincronizar producción:', err?.message || err);
+                }
                 return { error: err };
             } finally {
                 isFetchingProduccion = false;
@@ -1428,6 +1505,8 @@ export const useOrders = () => {
         
         const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
             if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+                syncBackoffAttemptRef.current = 0;
+                syncBackoffUntilRef.current = 0;
                 hydrateFromLocalCache().then(() => {
                     if (isMounted) fetchProduccion(true);
                 });
@@ -1435,31 +1514,10 @@ export const useOrders = () => {
         });
 
         const handleForceSyncEvent = () => {
+            syncBackoffAttemptRef.current = 0;
+            syncBackoffUntilRef.current = 0;
             fetchProduccion(true);
         };
-
-        const handleVisibilityOrFocus = () => {
-            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-                // Sincronización delta ligera respetando cooldown mínimo de 2 minutos
-                fetchProduccion(false);
-            }
-        };
-
-        const handleOnline = () => {
-            if (isMounted) setRealtimeStatus('CONNECTED');
-            fetchProduccion(false);
-        };
-        const handleOffline = () => {
-            if (isMounted) setRealtimeStatus('OFFLINE');
-        };
-
-        if (typeof window !== 'undefined') {
-            window.addEventListener('cdi-erp-synced', handleForceSyncEvent);
-            window.addEventListener('cdi-force-sync', handleForceSyncEvent);
-            window.addEventListener('online', handleOnline);
-            window.addEventListener('offline', handleOffline);
-            document.addEventListener('visibilitychange', handleVisibilityOrFocus);
-        }
 
         const applyIncomingOrder = (newData) => {
             if (!newData || !newData.id) return;
@@ -1577,7 +1635,16 @@ export const useOrders = () => {
         let subAlertas = null;
         let liveBroadcastChannel = null;
 
+        const clearReconnectTimer = () => {
+            if (wsReconnectTimerRef.current) {
+                clearTimeout(wsReconnectTimerRef.current);
+                wsReconnectTimerRef.current = null;
+            }
+        };
+
         const cleanupRealtimeChannels = () => {
+            clearReconnectTimer();
+            isSettingUpChannelsRef.current = false;
             if (subPedidos) {
                 supabase.removeChannel(subPedidos);
                 subPedidos = null;
@@ -1593,75 +1660,146 @@ export const useOrders = () => {
             liveBroadcastChannelRef.current = null;
         };
 
+        const scheduleRealtimeReconnect = () => {
+            if (!isMounted || !hasAuthenticatedUser) return;
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                if (isMounted) setRealtimeStatus('OFFLINE');
+                return;
+            }
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            if (wsReconnectTimerRef.current) return;
+
+            const attempt = Math.min(wsReconnectAttemptRef.current, 5);
+            const baseDelay = Math.min(30000, 2000 * Math.pow(2, attempt));
+            const jitter = Math.floor(Math.random() * 600);
+            wsReconnectAttemptRef.current = attempt + 1;
+
+            wsReconnectTimerRef.current = setTimeout(() => {
+                wsReconnectTimerRef.current = null;
+                if (!isMounted || !hasAuthenticatedUser) return;
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+                setupRealtimeChannels();
+            }, baseDelay + jitter);
+        };
+
         const setupRealtimeChannels = () => {
-            cleanupRealtimeChannels();
+            if (!isMounted || !hasAuthenticatedUser || isSettingUpChannelsRef.current) return;
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                if (isMounted) setRealtimeStatus('OFFLINE');
+                return;
+            }
+            isSettingUpChannelsRef.current = true;
+            try {
+                cleanupRealtimeChannels();
+                isSettingUpChannelsRef.current = true;
 
-            subPedidos = supabase.channel('pedidos-channel-v2')
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'produccion_pedidos' }, handleProduccionPayload)
-                .subscribe((status) => {
-                    if (!isMounted) return;
-                    if (status === 'SUBSCRIBED') setRealtimeStatus('CONNECTED');
-                    else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-                        setRealtimeStatus(navigator.onLine === false ? 'OFFLINE' : 'CONNECTING');
-                    }
-                });
+                subPedidos = supabase.channel('pedidos-channel-v2')
+                    .on('postgres_changes', { event: '*', schema: 'public', table: 'produccion_pedidos' }, handleProduccionPayload)
+                    .subscribe((status) => {
+                        if (!isMounted) return;
+                        if (status === 'SUBSCRIBED') {
+                            wsReconnectAttemptRef.current = 0;
+                            setRealtimeStatus('CONNECTED');
+                        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                            setRealtimeStatus(navigator.onLine === false ? 'OFFLINE' : 'CONNECTING');
+                            scheduleRealtimeReconnect();
+                        } else if (status === 'CLOSED') {
+                            setRealtimeStatus(navigator.onLine === false ? 'OFFLINE' : 'CONNECTING');
+                        }
+                    });
 
-            subAlertas = supabase.channel('alertas-channel-v2')
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'coordinacion_alertas' }, handleAlertasPayload)
-                .subscribe();
+                subAlertas = supabase.channel('alertas-channel-v2')
+                    .on('postgres_changes', { event: '*', schema: 'public', table: 'coordinacion_alertas' }, handleAlertasPayload)
+                    .subscribe();
 
-            liveBroadcastChannel = supabase.channel('cdi-live-sync-v2', {
-                config: { broadcast: { self: false } }
-            })
-                .on('broadcast', { event: 'cdi-live-mutation' }, ({ payload }) => {
-                    if (!payload) return;
-                    if (payload.kind === 'ORDER') {
-                        if (payload.action === 'DELETE' && payload.data?.id) {
-                            removeOrderById(payload.data.id);
-                        } else if (payload.data) {
-                            applyIncomingOrder(payload.data);
-                        }
-                    } else if (payload.kind === 'ALERT') {
-                        if (payload.action === 'DELETE' && payload.data?.id) {
-                            setCoordinationAlerts(prev => {
-                                const next = prev.filter(a => a.id !== payload.data.id);
-                                persistAlertsToCache(next);
-                                return next;
-                            });
-                        } else if (payload.data?.id) {
-                            setCoordinationAlerts(prev => {
-                                const exists = prev.some(a => a.id === payload.data.id);
-                                const next = exists
-                                    ? prev.map(a => (a.id === payload.data.id ? payload.data : a))
-                                    : [...prev, payload.data];
-                                persistAlertsToCache(next);
-                                return next;
-                            });
-                        }
-                    } else if (payload.kind === 'PACKING_LIST') {
-                        if (payload.action === 'DELETE') {
-                            setPackingLists(prev => prev.filter(
-                                p =>
-                                    p.id !== payload.data?.id &&
-                                    p.packingListUuid !== payload.data?.packingListUuid &&
-                                    String(p.pedidoNum).toUpperCase() !== String(payload.data?.pedidoNum).toUpperCase()
-                            ));
-                        } else if (payload.data) {
-                            setPackingLists(prev => mergeAndDeduplicatePackingLists(prev, [payload.data], []));
-                        }
-                    }
+                liveBroadcastChannel = supabase.channel('cdi-live-sync-v2', {
+                    config: { broadcast: { self: false } }
                 })
-                .subscribe();
+                    .on('broadcast', { event: 'cdi-live-mutation' }, ({ payload }) => {
+                        if (!payload) return;
+                        if (payload.kind === 'ORDER') {
+                            if (payload.action === 'DELETE' && payload.data?.id) {
+                                removeOrderById(payload.data.id);
+                            } else if (payload.data) {
+                                applyIncomingOrder(payload.data);
+                            }
+                        } else if (payload.kind === 'ALERT') {
+                            if (payload.action === 'DELETE' && payload.data?.id) {
+                                setCoordinationAlerts(prev => {
+                                    const next = prev.filter(a => a.id !== payload.data.id);
+                                    persistAlertsToCache(next);
+                                    return next;
+                                });
+                            } else if (payload.data?.id) {
+                                setCoordinationAlerts(prev => {
+                                    const exists = prev.some(a => a.id === payload.data.id);
+                                    const next = exists
+                                        ? prev.map(a => (a.id === payload.data.id ? payload.data : a))
+                                        : [...prev, payload.data];
+                                    persistAlertsToCache(next);
+                                    return next;
+                                });
+                            }
+                        } else if (payload.kind === 'PACKING_LIST') {
+                            if (payload.action === 'DELETE') {
+                                setPackingLists(prev => prev.filter(
+                                    p =>
+                                        p.id !== payload.data?.id &&
+                                        p.packingListUuid !== payload.data?.packingListUuid &&
+                                        String(p.pedidoNum).toUpperCase() !== String(payload.data?.pedidoNum).toUpperCase()
+                                ));
+                            } else if (payload.data) {
+                                setPackingLists(prev => mergeAndDeduplicatePackingLists(prev, [payload.data], []));
+                            }
+                        }
+                    })
+                    .subscribe();
 
-            liveBroadcastChannelRef.current = liveBroadcastChannel;
+                liveBroadcastChannelRef.current = liveBroadcastChannel;
+            } finally {
+                isSettingUpChannelsRef.current = false;
+            }
+        };
+
+        const handleVisibilityOrFocus = () => {
+            if (!isMounted || !hasAuthenticatedUser) return;
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                clearReconnectTimer();
+                return;
+            }
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                setRealtimeStatus('OFFLINE');
+                return;
+            }
+            if (!subPedidos) {
+                setupRealtimeChannels();
+            }
+            fetchProduccion(false);
+        };
+
+        const handleOnline = () => {
+            if (!isMounted || !hasAuthenticatedUser) return;
+            syncBackoffAttemptRef.current = 0;
+            syncBackoffUntilRef.current = 0;
+            wsReconnectAttemptRef.current = 0;
+            setRealtimeStatus('CONNECTING');
+            setupRealtimeChannels();
+            fetchProduccion(false);
+        };
+
+        const handleOffline = () => {
+            if (!isMounted) return;
+            setRealtimeStatus('OFFLINE');
+            cleanupRealtimeChannels();
         };
 
         setupRealtimeChannels();
 
         // Reconexión segura de Realtime tras restaurar la página desde Back-Forward Cache (bfcache)
         const handlePageShow = (event) => {
-            if (!isMounted) return;
+            if (!isMounted || !hasAuthenticatedUser) return;
             if (event?.persisted) {
+                wsReconnectAttemptRef.current = 0;
                 setRealtimeStatus(navigator.onLine === false ? 'OFFLINE' : 'CONNECTING');
                 setupRealtimeChannels();
                 fetchProduccion(false);
@@ -1675,8 +1813,13 @@ export const useOrders = () => {
         };
 
         if (typeof window !== 'undefined') {
+            window.addEventListener('cdi-erp-synced', handleForceSyncEvent);
+            window.addEventListener('cdi-force-sync', handleForceSyncEvent);
+            window.addEventListener('online', handleOnline);
+            window.addEventListener('offline', handleOffline);
             window.addEventListener('pageshow', handlePageShow);
             window.addEventListener('pagehide', handlePageHide);
+            document.addEventListener('visibilitychange', handleVisibilityOrFocus);
         }
 
         return () => {
@@ -1694,7 +1837,7 @@ export const useOrders = () => {
                 document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
             }
         };
-    }, [persistOrdersToCache, persistAlertsToCache]);
+    }, [hasAuthenticatedUser, persistOrdersToCache, persistAlertsToCache]);
 
     const syncNowDelta = useCallback(async () => {
         if (triggerDeltaSyncRef.current) {

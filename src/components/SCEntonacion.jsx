@@ -29,6 +29,7 @@ import { supabase } from '../supabaseClient';
 import EtpCopilotForm from './forms/EtpCopilotForm';
 import OperarioPasoDos from './forms/OperarioPasoDos';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { matchesFlexibleSearch, normalizeSearchText } from '../utils/searchFilter';
 import { verifySupervisorCredentials, formatSafeErrorMessage, validateSafeText } from '../utils/security';
 import {
   sanitizePostgrestSearchTerm,
@@ -52,6 +53,8 @@ const PRINT_PREFS_STORAGE_KEY = 'cdi_sc_color_print_prefs_v3';
 const COLOR_CATALOG_LIGHT_COLS =
   'id, sistema_color, codigo_objetivo, color_hexadecimal, estado_aprobacion, created_at, ' +
   'proc_cliente:procedimiento_preparacion->>cliente, ' +
+  'proc_nombre:procedimiento_preparacion->>nombre_color, ' +
+  'proc_codigo:procedimiento_preparacion->>codigo_color, ' +
   'proc_acabado:procedimiento_preparacion->>acabado_produccion, ' +
   'proc_es_ensayo:procedimiento_preparacion->>es_ensayo, ' +
   'proc_id_ficha:procedimiento_preparacion->>id_ficha_tecnica';
@@ -71,6 +74,8 @@ const normalizeLightCatalogRow = (row) => {
     procedimiento_preparacion: {
       ...existingProc,
       cliente: row.proc_cliente ?? existingProc.cliente ?? '',
+      nombre_color: row.proc_nombre ?? existingProc.nombre_color ?? '',
+      codigo_color: row.proc_codigo ?? existingProc.codigo_color ?? '',
       acabado_produccion: row.proc_acabado ?? existingProc.acabado_produccion ?? '',
       es_ensayo:
         row.proc_es_ensayo === true ||
@@ -81,9 +86,14 @@ const normalizeLightCatalogRow = (row) => {
   };
 };
 
+const esInsumoExcluidoCarpinteriaOFerreteria = (combined) =>
+  /\b(MADECOR|MDF|TRIPLEX|TABLEX|AGLOMERADO|MELAMINA|TAPACANTO|FORMICA|FÓRMICA|CORIAN|BISAGRA|TORNILLO|RIEL|PERNO|TUERCA|HERRAJE|CERRADURA|MANIJA|BROCA|DISCO DE CORTE|COLD ROLLED|PLATINA|VARILLA|SOLDADURA|VIDRIO)\b/.test(
+    combined
+  );
+
 /**
- * Valida de forma estricta si un ítem del inventario pertenece a la línea de
- * pinturas, pastas, tintas, bases o recubrimientos, excluyendo carpintería, maderas o ferretería general.
+ * Valida si un ítem del inventario pertenece a la línea de
+ * pinturas, pastas, tintas, bases, tonos o recubrimientos, excluyendo carpintería, maderas o ferretería general.
  */
 export const esInsumoPinturaOPasta = (item) => {
   if (!item) return false;
@@ -119,32 +129,21 @@ export const esInsumoPinturaOPasta = (item) => {
   const combined = `${codigo} ${descripcion} ${categoria}`;
 
   // 1. Exclusión obligatoria: artículos de madera, tableros, ferretería o metalmecánica general
-  if (
-    /\b(MADECOR|MDF|TRIPLEX|TABLEX|AGLOMERADO|MELAMINA|CANTO|TAPACANTO|FORMICA|FÓRMICA|CHAPA|MADERA|ROBLE|CEDRO|PINO|CORIAN|BISAGRA|TORNILLO|RIEL|PERNO|TUERCA|HERRAJE|CERRADURA|MANIJA|BROCA|DISCO DE CORTE|LAMINA|LÁMINA|TUBO|TUBERIA|TUBERÍA|COLD ROLLED|PLATINA|VARILLA|SOLDADURA|VIDRIO)\b/.test(
-      combined
-    )
-  ) {
+  if (esInsumoExcluidoCarpinteriaOFerreteria(combined)) {
     return false;
   }
 
-  // 2. Inclusión estricta por prefijo de código característico de pinturas y pastas
+  // 2. Inclusión por códigos característicos de pinturas, bases y pastas PPG / poliuretano / tintas
   if (
-    codigo.startsWith('POL-') ||
-    codigo.startsWith('ECO-') ||
-    codigo.startsWith('PINT-') ||
-    codigo.startsWith('TINT-') ||
-    codigo.startsWith('COL-') ||
-    codigo.startsWith('BASE-') ||
-    codigo.startsWith('CAT-') ||
-    codigo.startsWith('PPU-') ||
-    codigo.startsWith('PXP-')
+    /^(POL|ECO|PINT|TINT|COL|BASE|CAT|PPU|PXP|BAR|LAC|ESM|DIS|THI|FON|SEL|PRL|D[789]\d|T\d{2}|P\d{2})[-_ ]?/i.test(codigo) ||
+    /\b(840|915|880)\b/.test(combined)
   ) {
     return true;
   }
 
-  // 3. Inclusión estricta por palabras clave de pinturas, tintas, bases, pastas y recubrimientos
+  // 3. Inclusión amplia por familias de pintura, solventes, marcas y nombres de pigmentos/colores
   const patronPintura =
-    /\b(PINTURA|PASTA|PASTAS|TINTA|TINTAS|TINTE|TINTES|BASE|BASES|POLIURETANO|POL|ESMALTE|ESMALTES|LACA|LACAS|BARNIZ|BARNICES|SELLADOR|SELLADORES|CATALIZADOR|CATALIZADORES|THINNER|DISOLVENTE|FONDO PU|FONDO|ACRILICO|MASILLA|ENTONADOR|ENTONADORES|ENTONAR|PIGMENTO|PIGMENTOS|RECUBRIMIENTO|RECUBRIMIENTOS|PPG|VALRESA|PINTUCO|COLORANTE|COLORANTES|EPOXICO|EPÓXICO|ELECTROSTATICA|ELECTROSTÁTICA)\b/;
+    /\b(PINTURA|PINTURAS|PASTA|PASTAS|TINTA|TINTAS|TINTE|TINTES|BASE|BASES|POLIURETANO|POL|ESMALTE|ESMALTES|LACA|LACAS|BARNIZ|BARNICES|SELLADOR|SELLADORES|CATALIZADOR|CATALIZADORES|ENDURECEDOR|THINNER|DISOLVENTE|SOLVENTE|AJUSTADOR|RETARDADOR|FONDO|PRIMER|IMPRIMANTE|APAREJO|ACRILICO|ACRÍLICO|MASILLA|ENTONADOR|ENTONADORES|ENTONAR|PIGMENTO|PIGMENTOS|RECUBRIMIENTO|RECUBRIMIENTOS|PPG|DELTRON|SELEMIX|ENVIROBASE|VALRESA|PINTUCO|SHERWIN|MILESI|ILVA|RENNER|SAPOLIN|COLORANTE|COLORANTES|EPOXICO|EPÓXICO|ELECTROSTATICA|ELECTROSTÁTICA|MATEANTE|RESINA|AMARILLO|ROJO|AZUL|VERDE|BLANCO|NEGRO|NARANJA|VIOLETA|MAGENTA|CIAN|OCRE|OXIDO|ÓXIDO|SIENA|UMBRA|PERLA|PERLADO|ALUMINIO|METALIZADO|DORADO|PLATA|BRONCE|COBRE|GRIS|BEIGE|MARFIL|CAFE|CAFÉ|MARRON|MARRÓN|CAOBA|NOGAL|WENGUE|TRANSPARENTE)\b/;
 
   return patronPintura.test(combined);
 };
@@ -529,6 +528,14 @@ export default function SCEntonacion({
           return;
         }
 
+        const rawCached = await localforage.getItem('cdi_mrp_raw_inv_v1');
+        if (isMounted && Array.isArray(rawCached) && rawCached.length > 0) {
+          setCatalogoInventario(rawCached);
+          return;
+        }
+
+        if (!supervisorProfile) return;
+
         const { data, error } = await supabase.from('inventario').select('*').limit(3000);
         if (isMounted && !error && Array.isArray(data) && data.length > 0) {
           const mapped = data.map((item) => ({
@@ -555,7 +562,10 @@ export default function SCEntonacion({
               item.descripcion ||
               item['Referencia'] ||
               item['Descripcion'] ||
-              ''
+              '',
+            grupo: item.grupo || item['Grupo'] || '',
+            subgrupo: item.subgrupo || item['Subgrupo'] || '',
+            linea: item.linea || item['Linea'] || ''
           }));
           setCatalogoInventario(mapped);
         }
@@ -568,9 +578,9 @@ export default function SCEntonacion({
     return () => {
       isMounted = false;
     };
-  }, [inventario]);
+  }, [inventario, supervisorProfile]);
 
-  // Opciones de inventario de almacén filtradas exclusivamente para pinturas, pastas, tintas y bases
+  // Opciones de inventario de almacén filtradas para pinturas, pastas, tintas y bases
   const ppgOptions = useMemo(() => {
     const list =
       Array.isArray(catalogoInventario) && catalogoInventario.length > 0
@@ -579,8 +589,16 @@ export default function SCEntonacion({
         ? inventario
         : [];
 
-    return list
-      .filter((item) => esInsumoPinturaOPasta(item))
+    const filtrados = list.filter((item) => esInsumoPinturaOPasta(item));
+    const fuenteOpciones =
+      filtrados.length > 0
+        ? filtrados
+        : list.filter((item) => {
+            const combined = `${item?.id_referencia || item?.codigo || ''} ${item?.descripcion || item?.referencia || ''} ${item?.grupo || ''} ${item?.subgrupo || ''}`.toUpperCase();
+            return !esInsumoExcluidoCarpinteriaOFerreteria(combined);
+          });
+
+    return fuenteOpciones
       .map((item) => {
         const codigo = String(
           item.id_referencia ||
@@ -608,7 +626,9 @@ export default function SCEntonacion({
           value: codigo || descripcion,
           label: label,
           codigo: codigo,
-          descripcion: descripcion || codigo
+          descripcion: descripcion || codigo,
+          grupo: item.grupo || item['Grupo'] || '',
+          subgrupo: item.subgrupo || item['Subgrupo'] || ''
         };
       })
       .filter(Boolean);
@@ -657,53 +677,88 @@ export default function SCEntonacion({
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
   const searchDropdownRef = useRef(null);
 
-  // Coincidencias en tiempo real desde el inventario de almacén al escribir en el buscador
+  // Coincidencias flexibles en tiempo real (catálogo + inventario PPG) al escribir en el buscador
   const sugerenciasBusqueda = useMemo(() => {
-    const term = codigoObjetivo.trim().toLowerCase();
-    if (!term || term.length < 2) return [];
-
-    const list =
-      Array.isArray(catalogoInventario) && catalogoInventario.length > 0
-        ? catalogoInventario
-        : Array.isArray(inventario)
-        ? inventario
-        : [];
+    const term = normalizeSearchText(codigoObjetivo);
+    if (!term || term.length < 1) return [];
 
     const matches = [];
     const seen = new Set();
 
-    for (const item of list) {
-      if (!esInsumoPinturaOPasta(item)) continue;
+    // 1. Coincidencias en colores ya cargados del catálogo
+    if (Array.isArray(catalogColors) && catalogColors.length > 0) {
+      for (const c of catalogColors) {
+        const proc = c.procedimiento_preparacion || {};
+        if (
+          matchesFlexibleSearch(codigoObjetivo, [
+            c.codigo_objetivo,
+            c.sistema_color,
+            proc.cliente,
+            proc.nombre_color,
+            proc.codigo_color
+          ])
+        ) {
+          const key = `cat_${c.id}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            matches.push({
+              source: 'catalogo',
+              codigo: c.codigo_objetivo || '',
+              descripcion: [c.sistema_color, proc.nombre_color, proc.cliente].filter(Boolean).join(' · '),
+              colorItem: c
+            });
+            if (matches.length >= 6) break;
+          }
+        }
+      }
+    }
 
-      const cod = String(
-        item.id_referencia ||
-          item.idreferencia ||
-          item.codigo ||
-          item['Id Referencia'] ||
-          ''
-      ).trim();
-      const desc = String(
-        item.descripcion ||
-          item.referencia ||
-          item['Descripcion'] ||
-          item['Referencia'] ||
-          ''
-      ).trim();
+    // 2. Coincidencias en inventario PPG/almacén (desde 2 caracteres o código numérico)
+    if (term.length >= 2 || /^\d+$/.test(term)) {
+      const list =
+        Array.isArray(catalogoInventario) && catalogoInventario.length > 0
+          ? catalogoInventario
+          : Array.isArray(inventario)
+          ? inventario
+          : [];
 
-      if (
-        (cod && cod.toLowerCase().includes(term)) ||
-        (desc && desc.toLowerCase().includes(term))
-      ) {
-        const key = `${cod}_${desc}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          matches.push({ codigo: cod, descripcion: desc });
-          if (matches.length >= 8) break;
+      for (const item of list) {
+        if (!esInsumoPinturaOPasta(item)) continue;
+
+        const cod = String(
+          item.id_referencia ||
+            item.idreferencia ||
+            item.codigo ||
+            item['Id Referencia'] ||
+            ''
+        ).trim();
+        const desc = String(
+          item.descripcion ||
+            item.referencia ||
+            item['Descripcion'] ||
+            item['Referencia'] ||
+            ''
+        ).trim();
+
+        if (
+          matchesFlexibleSearch(codigoObjetivo, [
+            cod,
+            desc,
+            item.grupo || item['Grupo'],
+            item.subgrupo || item['Subgrupo']
+          ])
+        ) {
+          const key = `inv_${cod}_${desc}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            matches.push({ source: 'almacen', codigo: cod, descripcion: desc });
+            if (matches.length >= 10) break;
+          }
         }
       }
     }
     return matches;
-  }, [codigoObjetivo, catalogoInventario, inventario]);
+  }, [codigoObjetivo, catalogColors, catalogoInventario, inventario]);
 
   // Cerrar sugerencias al hacer clic fuera del input
   useEffect(() => {
@@ -717,7 +772,9 @@ export default function SCEntonacion({
   }, []);
 
   const handleBuscar = async (codigoForzado = null) => {
-    const codeToSearch = String(codigoForzado || codigoObjetivo || '').trim().toUpperCase();
+    const forced = typeof codigoForzado === 'string' ? codigoForzado : '';
+    const rawSearch = String(forced || codigoObjetivo || '').trim();
+    const codeToSearch = rawSearch.toUpperCase();
     if (!codeToSearch) return;
     setCameFromCatalog(false);
     setIsSearching(true);
@@ -734,19 +791,74 @@ export default function SCEntonacion({
         .eq('codigo_objetivo', codeToSearch)
         .maybeSingle();
 
-      // 2. Si no hay coincidencia exacta con el sistema actual, buscar por coincidencia parcial en codigo_objetivo
+      // 2. Búsqueda flexible por código, nombre, cliente o sistema sin exigir orden exacto
       if (!colorData) {
-        const safeCodeToSearch = sanitizePostgrestSearchTerm(codeToSearch, { maxLength: 80 });
-        if (safeCodeToSearch) {
+        const tokens = normalizeSearchText(rawSearch).split(' ').filter(Boolean);
+        const primaryToken = tokens.reduce((longest, t) => (t.length > longest.length ? t : longest), '');
+        const safeToken = sanitizePostgrestSearchTerm(primaryToken || codeToSearch, { maxLength: 80 });
+
+        let candidateList = Array.isArray(catalogColors) && catalogColors.length > 0 ? catalogColors : [];
+        if (candidateList.length === 0) {
+          const { data: lightRows } = await supabase
+            .from('colores_aprobados')
+            .select(COLOR_CATALOG_LIGHT_COLS)
+            .order('created_at', { ascending: false })
+            .limit(250);
+          if (Array.isArray(lightRows) && lightRows.length > 0) {
+            candidateList = lightRows.map(normalizeLightCatalogRow);
+            setCatalogColors(candidateList);
+          }
+        }
+
+        let flexibleMatches = candidateList.filter((c) => {
+          const proc = c.procedimiento_preparacion || {};
+          return matchesFlexibleSearch(rawSearch, [
+            c.codigo_objetivo,
+            c.sistema_color,
+            proc.cliente,
+            proc.nombre_color,
+            proc.codigo_color,
+            proc.acabado_produccion
+          ]);
+        });
+
+        if (flexibleMatches.length === 0 && safeToken) {
           const { data: partialData } = await supabase
             .from('colores_aprobados')
+            .select(COLOR_CATALOG_LIGHT_COLS)
+            .or(`codigo_objetivo.ilike.%${safeToken}%,sistema_color.ilike.%${safeToken}%`)
+            .limit(25);
+          if (Array.isArray(partialData) && partialData.length > 0) {
+            flexibleMatches = partialData.map(normalizeLightCatalogRow).filter((c) => {
+              const proc = c.procedimiento_preparacion || {};
+              return matchesFlexibleSearch(rawSearch, [
+                c.codigo_objetivo,
+                c.sistema_color,
+                proc.cliente,
+                proc.nombre_color,
+                proc.codigo_color
+              ]);
+            });
+          }
+        }
+
+        if (flexibleMatches.length === 1) {
+          const { data: fullMatch } = await supabase
+            .from('colores_aprobados')
             .select('*')
-            .ilike('codigo_objetivo', `%${safeCodeToSearch}%`)
-            .limit(1);
-          if (partialData && partialData.length > 0) {
-            colorData = partialData[0];
+            .eq('id', flexibleMatches[0].id)
+            .maybeSingle();
+          if (fullMatch) {
+            colorData = fullMatch;
             colorError = null;
           }
+        } else if (flexibleMatches.length > 1) {
+          setCatalogFilter('TODOS');
+          setCatalogSearch(rawSearch);
+          setShowCatalogModal(true);
+          setSearchFeedback(`Se encontraron ${flexibleMatches.length} coincidencias para "${rawSearch}".`);
+          setIsSearching(false);
+          return;
         }
       }
 
@@ -1272,11 +1384,15 @@ export default function SCEntonacion({
       }
 
       if (debouncedCatalogSearch.trim()) {
-        const term = debouncedCatalogSearch.trim().toUpperCase();
-        const codeMatch = String(c.codigo_objetivo || '').toUpperCase().includes(term);
-        const sysMatch = String(c.sistema_color || '').toUpperCase().includes(term);
-        const cliMatch = String(proc.cliente || '').toUpperCase().includes(term);
-        if (!codeMatch && !sysMatch && !cliMatch) return false;
+        const match = matchesFlexibleSearch(debouncedCatalogSearch, [
+          c.codigo_objetivo,
+          c.sistema_color,
+          proc.cliente,
+          proc.nombre_color,
+          proc.codigo_color,
+          proc.acabado_produccion
+        ]);
+        if (!match) return false;
       }
 
       return true;
@@ -1466,6 +1582,8 @@ export default function SCEntonacion({
               <img
                 src="/cdi-logo.png"
                 alt="CDI Exhibiciones"
+                width="400"
+                height="332"
                 className="h-9 w-auto object-contain drop-shadow-sm shrink-0"
               />
               <div className="min-w-0">
@@ -1958,6 +2076,8 @@ export default function SCEntonacion({
             <img
               src="/cdi-logo.png"
               alt="CDI Exhibiciones"
+              width="400"
+              height="332"
               className="h-11 w-auto object-contain drop-shadow-sm shrink-0 hidden sm:block"
             />
             <div>
@@ -2094,17 +2214,14 @@ export default function SCEntonacion({
                     blurInputOnSelect={true}
                     filterOption={(candidate, rawInput) => {
                       if (!rawInput) return true;
-                      const term = rawInput.toLowerCase().trim();
-                      const val = String(candidate.value || '').toLowerCase();
-                      const lab = String(candidate.label || '').toLowerCase();
-                      const cod = String(candidate.data?.codigo || '').toLowerCase();
-                      const desc = String(candidate.data?.descripcion || '').toLowerCase();
-                      return (
-                        val.includes(term) ||
-                        lab.includes(term) ||
-                        cod.includes(term) ||
-                        desc.includes(term)
-                      );
+                      return matchesFlexibleSearch(rawInput, [
+                        candidate.value,
+                        candidate.label,
+                        candidate.data?.codigo,
+                        candidate.data?.descripcion,
+                        candidate.data?.grupo,
+                        candidate.data?.subgrupo
+                      ]);
                     }}
                     isValidNewOption={(inputValue, selectValue, selectOptions) => {
                       if (!inputValue || !inputValue.trim()) return false;
@@ -2403,6 +2520,8 @@ export default function SCEntonacion({
               <img
                 src="/cdi-logo.png"
                 alt="CDI Exhibiciones"
+                width="400"
+                height="332"
                 className="h-9 w-auto object-contain drop-shadow-sm shrink-0"
               />
               <div className="min-w-0">
@@ -2820,6 +2939,8 @@ export default function SCEntonacion({
             <img
               src="/cdi-logo.png"
               alt="CDI Exhibiciones"
+              width="400"
+              height="332"
               className="h-10 w-auto object-contain drop-shadow-sm shrink-0 hidden sm:block"
             />
 
@@ -3233,6 +3354,8 @@ export default function SCEntonacion({
                   <img
                     src="/cdi-logo.png"
                     alt="CDI Exhibiciones"
+                    width="400"
+                    height="332"
                     className="h-9 w-auto object-contain drop-shadow-sm hidden sm:block"
                   />
                 </div>
@@ -3342,6 +3465,8 @@ export default function SCEntonacion({
           <img
             src="/cdi-logo.png"
             alt="CDI Exhibiciones"
+            width="400"
+            height="332"
             className="h-11 w-auto object-contain drop-shadow-sm shrink-0 hidden sm:block"
           />
           <div>
@@ -3444,13 +3569,18 @@ export default function SCEntonacion({
             {showSearchDropdown && sugerenciasBusqueda.length > 0 && (
               <div className="absolute left-0 right-0 top-full mt-1 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
                 <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800 text-[10px] font-bold uppercase text-slate-500 tracking-wider">
-                  Coincidencias en Inventario de Almacén ({sugerenciasBusqueda.length})
+                  Coincidencias encontradas ({sugerenciasBusqueda.length})
                 </div>
                 {sugerenciasBusqueda.map((sug, idx) => (
                   <button
                     key={idx}
                     type="button"
                     onClick={() => {
+                      if (sug.source === 'catalogo' && sug.colorItem) {
+                        setShowSearchDropdown(false);
+                        handleSelectFromCatalog(sug.colorItem);
+                        return;
+                      }
                       const selCode = sug.codigo || sug.descripcion;
                       setCodigoObjetivo(selCode);
                       setShowSearchDropdown(false);
@@ -3467,7 +3597,7 @@ export default function SCEntonacion({
                       </span>
                     </div>
                     <span className="text-[10px] font-bold uppercase text-slate-400 shrink-0">
-                      Almacén
+                      {sug.source === 'catalogo' ? 'Receta' : 'Almacén'}
                     </span>
                   </button>
                 ))}
@@ -3477,7 +3607,7 @@ export default function SCEntonacion({
           <div className="col-span-12 md:col-span-3 flex gap-2">
             <button
               id="btn-buscar-receta"
-              onClick={handleBuscar}
+              onClick={() => handleBuscar()}
               disabled={isSearching || !codigoObjetivo}
               className="flex-1 bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 font-semibold py-3 px-4 rounded-lg shadow-2xs transition-colors flex items-center justify-center gap-2 h-[46px] text-xs uppercase tracking-wider cursor-pointer"
               title="Buscar Receta"
@@ -3570,6 +3700,8 @@ export default function SCEntonacion({
                   <img
                     src="/cdi-logo.png"
                     alt="CDI Exhibiciones"
+                    width="400"
+                    height="332"
                     className="h-9 w-auto object-contain drop-shadow-sm shrink-0"
                   />
                   <h2 className="text-base sm:text-lg font-bold uppercase tracking-tight flex items-center gap-2 tabular-nums">

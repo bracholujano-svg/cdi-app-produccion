@@ -1550,7 +1550,7 @@ export const printColorSampleBackLabel = (rawData, customOptions = {}) => {
                 </td>
               </tr>
               <tr>
-                <td style="width: 50%; padding-right: 3px; vertical-align: stretch;">
+                <td style="width: 50%; padding-right: 3px; vertical-align: top;">
                   <div style="border: 1.8px solid #000000; border-radius: 6px; padding: 5px 9px; background: #ffffff; height: 100%;">
                     <div style="font-size: ${specLabelPt}; font-weight: 900; color: #334155; text-transform: uppercase;">
                       SISTEMA DE PINTURA Y CATALIZADOR
@@ -1560,7 +1560,7 @@ export const printColorSampleBackLabel = (rawData, customOptions = {}) => {
                     </div>
                   </div>
                 </td>
-                <td style="width: 50%; padding-left: 3px; vertical-align: stretch;">
+                <td style="width: 50%; padding-left: 3px; vertical-align: top;">
                   <div style="border: 1.8px solid #000000; border-radius: 6px; padding: 5px 9px; background: #ffffff; height: 100%;">
                     <div style="font-size: ${specLabelPt}; font-weight: 900; color: #334155; text-transform: uppercase;">
                       SUSTRATO / MUESTRA FÍSICA

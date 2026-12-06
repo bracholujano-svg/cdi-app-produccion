@@ -7,6 +7,7 @@ import { AREAS } from '../../utils/constants';
 import { WindowControls, MinimizedWindowDock } from '../ui/WindowControls';
 import CDILogo from '../ui/CDILogo';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 
 const QualityDashboardModal = ({ orders: rawOrders = [], coordinationAlerts = [], onClose }) => {
     const [startDate, setStartDate] = useState('');
@@ -267,14 +268,14 @@ const QualityDashboardModal = ({ orders: rawOrders = [], coordinationAlerts = []
     // Filtrar notas de observación con debounce y useMemo
     const filteredNotes = useMemo(() => {
         if (isMinimized) return [];
-        const qTerm = debouncedSearch.trim().toLowerCase();
         return allQualityNotes.filter(q => {
             const matchObs = obsFilter === 'TODOS' || q.estado === obsFilter;
-            const matchSearch = !qTerm || 
-                (q.pedidoNum && q.pedidoNum.toLowerCase().includes(qTerm)) ||
-                (q.cliente && q.cliente.toLowerCase().includes(qTerm)) ||
-                (q.codArticulo && q.codArticulo.toLowerCase().includes(qTerm)) ||
-                (q.observacion && q.observacion.toLowerCase().includes(qTerm));
+            const matchSearch = !debouncedSearch.trim() || matchesFlexibleSearch(debouncedSearch, [
+                q.pedidoNum,
+                q.cliente,
+                q.codArticulo,
+                q.observacion
+            ]);
             return matchObs && matchSearch;
         });
     }, [allQualityNotes, obsFilter, debouncedSearch, isMinimized]);

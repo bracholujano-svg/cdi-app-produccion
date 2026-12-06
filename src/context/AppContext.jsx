@@ -4,12 +4,18 @@ import { resolveTrustedUserRole } from '../utils/security';
 import { useSupabaseData } from '../hooks/useSupabaseData';
 import { useOrders } from '../hooks/useOrders';
 import { useInventoryMRP } from '../hooks/useInventoryMRP';
-import { supabase, purgeBrowserAuthArtifacts } from '../supabaseClient';
+import { supabase, purgeBrowserAuthArtifacts, disconnectAllSupabaseRealtime } from '../supabaseClient';
 
 const AppContext = createContext();
 
 export const AppContextProvider = ({ children }) => {
-  const { supabaseData, syncMrpDelta } = useSupabaseData();
+  // Sesión estrictamente en memoria RAM (0 persistencia en localStorage / sessionStorage; prohíbe auto-login)
+  const [supervisorProfile, setSupervisorProfile] = useState(null);
+  const hasAuthenticatedUser = Boolean(
+    supervisorProfile && (supervisorProfile.id || supervisorProfile.email || supervisorProfile.name)
+  );
+
+  const { supabaseData, syncMrpDelta } = useSupabaseData(hasAuthenticatedUser);
   const {
     orders, setOrders,
     coordinationAlerts, setCoordinationAlerts,
@@ -18,20 +24,18 @@ export const AppContextProvider = ({ children }) => {
     syncAlertToSupabase, syncAlertsBatchToSupabase,
     syncPackingListToSupabase, syncPackingListsBatchToSupabase,
     syncNowDelta, isSyncingOrders, realtimeStatus
-  } = useOrders();
+  } = useOrders(hasAuthenticatedUser);
   const triggerManualDeltaSync = useCallback(async () => {
+    if (!hasAuthenticatedUser) return;
     await Promise.all([
       syncNowDelta ? syncNowDelta() : Promise.resolve(),
       syncMrpDelta ? syncMrpDelta() : Promise.resolve()
     ]);
-  }, [syncNowDelta, syncMrpDelta]);
+  }, [hasAuthenticatedUser, syncNowDelta, syncMrpDelta]);
   const inventoryReservations = useInventoryMRP(orders, supabaseData);
 
   const [showMaterialsAlertModal, setShowMaterialsAlertModal] = useState(false);
   const [activeAlertMaterials, setActiveAlertMaterials] = useState([]);
-
-  // Sesión estrictamente en memoria RAM (0 persistencia en localStorage / sessionStorage; prohíbe auto-login)
-  const [supervisorProfile, setSupervisorProfile] = useState(null);
 
   // Purga inicial de artefactos de sesión en disco y escucha de cambios de autenticación en memoria
   useEffect(() => {
@@ -40,6 +44,7 @@ export const AppContextProvider = ({ children }) => {
     const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT' || !session?.user) {
         setSupervisorProfile(null);
+        disconnectAllSupabaseRealtime();
         purgeBrowserAuthArtifacts();
       } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
         const trusted = resolveTrustedUserRole(session.user);
@@ -73,6 +78,7 @@ export const AppContextProvider = ({ children }) => {
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(async () => {
         await supabase.auth.signOut().catch(() => {});
+        disconnectAllSupabaseRealtime();
         setSupervisorProfile(null);
         purgeBrowserAuthArtifacts();
       }, IDLE_TIMEOUT_MS);

@@ -49,6 +49,9 @@ if (typeof window !== 'undefined') {
 
   const checkAppVersionOnBoot = async () => {
     try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker
           .getRegistrations()

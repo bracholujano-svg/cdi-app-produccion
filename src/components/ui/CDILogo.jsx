@@ -14,6 +14,8 @@ const CDILogo = ({
       <img
         src="/cdi-logo.png"
         alt="CDI Exhibiciones"
+        width={400}
+        height={332}
         className={`${heightClass} w-auto object-contain drop-shadow-[0_2px_6px_rgba(15,23,42,0.22)] block shrink-0`}
       />
       {showWordmark && (

@@ -3,6 +3,7 @@ import { Truck, CheckCircle2, Search, Calendar, User, Package, FileText, ArrowRi
 import OrderCard from '../orders/OrderCard';
 import { LABEL_PAGE_PRESETS, printDispatchLabelsOrSheet } from '../../utils/colorQrHelper';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 
 function DispatchHistoryTable({
   filteredOrders = [],
@@ -73,20 +74,19 @@ function DispatchHistoryTable({
 
   // Filtrado de la tabla histórica con debounce y memoización
   const tableRows = useMemo(() => {
-    const searchLower = debouncedTableSearch.toLowerCase().trim();
-    if (!searchLower) return filteredOrders;
+    if (!debouncedTableSearch.trim()) return filteredOrders;
     return filteredOrders.filter(o => {
       const log = o.datos_logistica || {};
-      return (
-        (o.pedidoNum || '').toLowerCase().includes(searchLower) ||
-        (o.cliente || '').toLowerCase().includes(searchLower) ||
-        (o.codArticulo || '').toLowerCase().includes(searchLower) ||
-        (o.nombre || '').toLowerCase().includes(searchLower) ||
-        (log.nombreChofer || '').toLowerCase().includes(searchLower) ||
-        (log.placaMarca || '').toLowerCase().includes(searchLower) ||
-        (log.guiaRemesa || '').toLowerCase().includes(searchLower) ||
-        (log.empresaTransporte || '').toLowerCase().includes(searchLower)
-      );
+      return matchesFlexibleSearch(debouncedTableSearch, [
+        o.pedidoNum,
+        o.cliente,
+        o.codArticulo,
+        o.nombre,
+        log.nombreChofer,
+        log.placaMarca,
+        log.guiaRemesa,
+        log.empresaTransporte
+      ]);
     });
   }, [filteredOrders, debouncedTableSearch]);
 
@@ -96,7 +96,7 @@ function DispatchHistoryTable({
   );
 
   return (
-    <main className="w-full px-4 md:px-8 p-4 md:p-6 min-h-screen flex flex-col space-y-4">
+    <div className="w-full px-4 md:px-8 p-4 md:p-6 min-h-screen flex flex-col space-y-4">
       {/* Cabecera del Archivo Histórico de Despachos */}
       <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-2xl p-4 md:p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -440,7 +440,7 @@ function DispatchHistoryTable({
           )}
         </div>
       )}
-    </main>
+    </div>
   );
 }
 

@@ -14,6 +14,7 @@ import { isUnassignedErpBulkImport } from '../../hooks/useOrders';
 import NeutralAreaBacklogView from '../views/NeutralAreaBacklogView';
 import CDILogo from '../ui/CDILogo';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 
 const PlantPlannerModal = ({ 
     orders, 
@@ -215,12 +216,13 @@ const PlantPlannerModal = ({
             list = list.filter(p => !p.isCompletelyUntouched);
         }
         if (debouncedSearchTerm.trim()) {
-            const q = debouncedSearchTerm.trim().toLowerCase();
             list = list.filter(p =>
-                p.pedidoNum.toLowerCase().includes(q) ||
-                (p.cliente && p.cliente.toLowerCase().includes(q)) ||
-                (p.proyecto && p.proyecto.toLowerCase().includes(q)) ||
-                (p.programador && p.programador.toLowerCase().includes(q))
+                matchesFlexibleSearch(debouncedSearchTerm, [
+                    p.pedidoNum,
+                    p.cliente,
+                    p.proyecto,
+                    p.programador
+                ])
             );
         }
         return list;
@@ -232,17 +234,16 @@ const PlantPlannerModal = ({
 
     const filteredMatrix = useMemo(() => {
         if (isMinimized) return [];
-        if (!debouncedSearchTerm) return plantMatrix;
+        if (!debouncedSearchTerm.trim()) return plantMatrix;
         
-        const q = debouncedSearchTerm.toLowerCase();
         const result = [];
         plantMatrix.forEach(area => {
-            const filteredPedidos = area.pedidos.filter(group => {
-                return group.pedidoNum.toLowerCase().includes(q) || 
-                       group.cliente.toLowerCase().includes(q);
-            });
+            const areaMatches = matchesFlexibleSearch(debouncedSearchTerm, [area.areaName]);
+            const filteredPedidos = area.pedidos.filter(group =>
+                matchesFlexibleSearch(debouncedSearchTerm, [group.pedidoNum, group.cliente, area.areaName])
+            );
 
-            if (filteredPedidos.length > 0 || area.areaName.toLowerCase().includes(q)) {
+            if (filteredPedidos.length > 0 || areaMatches) {
                 result.push({
                     ...area,
                     pedidos: filteredPedidos.length > 0 ? filteredPedidos : area.pedidos
@@ -256,11 +257,9 @@ const PlantPlannerModal = ({
     const filteredCoordAlerts = useMemo(() => {
         if (isMinimized) return [];
         let list = [...coordinationAlerts];
-        if (debouncedCoordSearchPedido) {
-            const q = debouncedCoordSearchPedido.toLowerCase();
-            list = list.filter(a => 
-                (a.pedidoNum || '').toLowerCase().includes(q) ||
-                (a.cliente || '').toLowerCase().includes(q)
+        if (debouncedCoordSearchPedido.trim()) {
+            list = list.filter(a =>
+                matchesFlexibleSearch(debouncedCoordSearchPedido, [a.pedidoNum, a.cliente, a.nota])
             );
         }
         if (coordSearchFecha) {

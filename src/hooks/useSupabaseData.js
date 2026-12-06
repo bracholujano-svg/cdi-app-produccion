@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { supabase } from '../supabaseClient';
+import { supabase, classifySupabaseError } from '../supabaseClient';
 import localforage from 'localforage';
 
 const MRP_PROCESSED_CACHE_KEY = 'cdi_mrp_processed_cache_v3';
@@ -45,7 +45,7 @@ const mergeRowsByKey = (baseRows = [], incomingRows = [], keyFn) => {
     return Array.from(map.values());
 };
 
-export const useSupabaseData = () => {
+export const useSupabaseData = (hasAuthenticatedUser = false) => {
     const [supabaseData, setSupabaseData] = useState(null);
     const workerRef = useRef(null);
     const isFetchingRef = useRef(false);
@@ -54,8 +54,25 @@ export const useSupabaseData = () => {
     const rawReqRef = useRef(null);
     const triggerMrpDeltaRef = useRef(null);
     const missingUpdatedAtTablesRef = useRef(new Set());
+    const syncBackoffUntilRef = useRef(0);
+    const syncBackoffAttemptRef = useRef(0);
+    const wsReconnectTimerRef = useRef(null);
+    const wsReconnectAttemptRef = useRef(0);
 
     useEffect(() => {
+        if (!hasAuthenticatedUser) {
+            triggerMrpDeltaRef.current = null;
+            if (wsReconnectTimerRef.current) {
+                clearTimeout(wsReconnectTimerRef.current);
+                wsReconnectTimerRef.current = null;
+            }
+            if (workerRef.current) {
+                workerRef.current.terminate();
+                workerRef.current = null;
+            }
+            return undefined;
+        }
+
         let isMounted = true;
         // Inicializar Worker
         workerRef.current = new Worker(new URL('../workers/mrpWorker.js', import.meta.url), { type: 'module' });
@@ -138,25 +155,29 @@ export const useSupabaseData = () => {
                 }
                 const { data, error } = await query;
                 if (error) {
-                    if (isMissingUpdatedAtError(error)) {
+                    const kind = classifySupabaseError(error);
+                    if (kind === 'MISSING_COLUMN' || isMissingUpdatedAtError(error)) {
                         missingUpdatedAtTablesRef.current.add(table);
                         return { supported: false, rows: [] };
                     }
-                    return { supported: true, error, rows: [] };
+                    return { supported: true, error, errorKind: kind, rows: [] };
                 }
                 return { supported: true, rows: data || [] };
             } catch (err) {
-                if (isMissingUpdatedAtError(err)) {
+                const kind = classifySupabaseError(err);
+                if (kind === 'MISSING_COLUMN' || isMissingUpdatedAtError(err)) {
                     missingUpdatedAtTablesRef.current.add(table);
                     return { supported: false, rows: [] };
                 }
-                return { supported: true, error: err, rows: [] };
+                return { supported: true, error: err, errorKind: kind, rows: [] };
             }
         };
 
         const loadFromCacheAndFetch = async ({ forceFull = false, forceDelta = false } = {}) => {
             const now = Date.now();
-            if (isFetchingRef.current) return;
+            if (!hasAuthenticatedUser || isFetchingRef.current) return;
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+            if (!forceFull && !forceDelta && syncBackoffUntilRef.current > now) return;
             if (!forceFull && !forceDelta && lastFullFetchAtRef.current > 0 && now - lastFullFetchAtRef.current < 120000) {
                 return;
             }
@@ -208,6 +229,13 @@ export const useSupabaseData = () => {
                         fetchTableDelta('requerimientos_pedido', deltaCursor, 2000)
                     ]);
 
+                    if (invDelta.errorKind === 'NETWORK' || reqDelta.errorKind === 'NETWORK' || invDelta.errorKind === 'AUTH_RLS' || reqDelta.errorKind === 'AUTH_RLS') {
+                        const attempt = Math.min(syncBackoffAttemptRef.current, 5);
+                        syncBackoffAttemptRef.current = attempt + 1;
+                        syncBackoffUntilRef.current = Date.now() + Math.min(60000, 2000 * Math.pow(2, attempt));
+                        return;
+                    }
+
                     if (invDelta.supported && reqDelta.supported) {
                         const changedInv = invDelta.rows.length > 0;
                         const changedReq = reqDelta.rows.length > 0;
@@ -218,6 +246,8 @@ export const useSupabaseData = () => {
                             rawReqRef.current = mergeRowsByKey(rawReqRef.current, reqDelta.rows, getReqKey);
                         }
                         lastFullFetchAtRef.current = Date.now();
+                        syncBackoffAttemptRef.current = 0;
+                        syncBackoffUntilRef.current = 0;
                         persistRawMrpToCache(rawInvRef.current, rawReqRef.current);
                         if (changedInv || changedReq || !cachedProcessed) {
                             dispatchToWorker(rawInvRef.current, rawReqRef.current);
@@ -243,11 +273,20 @@ export const useSupabaseData = () => {
                     rawInvRef.current = inv;
                     rawReqRef.current = req;
                     lastFullFetchAtRef.current = Date.now();
+                    syncBackoffAttemptRef.current = 0;
+                    syncBackoffUntilRef.current = 0;
                     persistRawMrpToCache(inv, req);
                     dispatchToWorker(inv, req);
                 }
             } catch(e) {
-                console.error("Error fetching Supabase", e);
+                const kind = classifySupabaseError(e);
+                if (kind === 'NETWORK' || kind === 'AUTH_RLS') {
+                    const attempt = Math.min(syncBackoffAttemptRef.current, 5);
+                    syncBackoffAttemptRef.current = attempt + 1;
+                    syncBackoffUntilRef.current = Date.now() + Math.min(60000, 2000 * Math.pow(2, attempt));
+                } else {
+                    console.warn("Aviso sincronizando MRP:", e?.message || e);
+                }
             } finally {
                 isFetchingRef.current = false;
             }
@@ -345,25 +384,70 @@ export const useSupabaseData = () => {
 
         let mrpChannel = null;
 
+        const clearMrpReconnect = () => {
+            if (wsReconnectTimerRef.current) {
+                clearTimeout(wsReconnectTimerRef.current);
+                wsReconnectTimerRef.current = null;
+            }
+        };
+
         const cleanupMrpChannel = () => {
+            clearMrpReconnect();
             if (mrpChannel) {
                 supabase.removeChannel(mrpChannel);
                 mrpChannel = null;
             }
         };
 
+        const scheduleMrpReconnect = () => {
+            if (!isMounted || !hasAuthenticatedUser) return;
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            if (wsReconnectTimerRef.current) return;
+            const attempt = Math.min(wsReconnectAttemptRef.current, 5);
+            const delay = Math.min(30000, 2000 * Math.pow(2, attempt)) + Math.floor(Math.random() * 500);
+            wsReconnectAttemptRef.current = attempt + 1;
+            wsReconnectTimerRef.current = setTimeout(() => {
+                wsReconnectTimerRef.current = null;
+                if (isMounted && hasAuthenticatedUser) setupMrpChannel();
+            }, delay);
+        };
+
         const setupMrpChannel = () => {
+            if (!isMounted || !hasAuthenticatedUser) return;
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
             cleanupMrpChannel();
             mrpChannel = supabase.channel('custom-all-channel')
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'inventario' }, handleRealtimeInventario)
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'requerimientos_pedido' }, handleRealtimeRequerimientos)
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'ribisoft_pedidos' }, handleRealtimeRibisoft)
-                .subscribe();
+                .subscribe((status) => {
+                    if (!isMounted) return;
+                    if (status === 'SUBSCRIBED') {
+                        wsReconnectAttemptRef.current = 0;
+                    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                        scheduleMrpReconnect();
+                    }
+                });
+        };
+
+        const handleOnline = () => {
+            if (!isMounted || !hasAuthenticatedUser) return;
+            syncBackoffAttemptRef.current = 0;
+            syncBackoffUntilRef.current = 0;
+            wsReconnectAttemptRef.current = 0;
+            setupMrpChannel();
+            loadFromCacheAndFetch({ forceDelta: false });
+        };
+
+        const handleOffline = () => {
+            cleanupMrpChannel();
         };
 
         const handlePageShow = (event) => {
-            if (!isMounted) return;
+            if (!isMounted || !hasAuthenticatedUser) return;
             if (event?.persisted) {
+                wsReconnectAttemptRef.current = 0;
                 setupMrpChannel();
                 loadFromCacheAndFetch({ forceDelta: false });
             }
@@ -378,6 +462,8 @@ export const useSupabaseData = () => {
         try {
             setupMrpChannel();
             if (typeof window !== 'undefined') {
+                window.addEventListener('online', handleOnline);
+                window.addEventListener('offline', handleOffline);
                 window.addEventListener('pageshow', handlePageShow);
                 window.addEventListener('pagehide', handlePageHide);
             }
@@ -388,11 +474,16 @@ export const useSupabaseData = () => {
                 clearTimeout(workerDebounceTimeout);
                 clearTimeout(ribiRealtimeTimeout);
                 cleanupMrpChannel();
-                if (workerRef.current) workerRef.current.terminate();
+                if (workerRef.current) {
+                    workerRef.current.terminate();
+                    workerRef.current = null;
+                }
                 authListener?.subscription?.unsubscribe();
                 if (typeof window !== 'undefined') {
                     window.removeEventListener('cdi-erp-synced', handleErpSyncEvent);
                     window.removeEventListener('cdi-force-sync', handleForceSyncEvent);
+                    window.removeEventListener('online', handleOnline);
+                    window.removeEventListener('offline', handleOffline);
                     window.removeEventListener('pageshow', handlePageShow);
                     window.removeEventListener('pagehide', handlePageHide);
                     document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
@@ -405,18 +496,23 @@ export const useSupabaseData = () => {
                 clearTimeout(workerDebounceTimeout);
                 clearTimeout(ribiRealtimeTimeout);
                 cleanupMrpChannel();
-                if (workerRef.current) workerRef.current.terminate();
+                if (workerRef.current) {
+                    workerRef.current.terminate();
+                    workerRef.current = null;
+                }
                 authListener?.subscription?.unsubscribe();
                 if (typeof window !== 'undefined') {
                     window.removeEventListener('cdi-erp-synced', handleErpSyncEvent);
                     window.removeEventListener('cdi-force-sync', handleForceSyncEvent);
+                    window.removeEventListener('online', handleOnline);
+                    window.removeEventListener('offline', handleOffline);
                     window.removeEventListener('pageshow', handlePageShow);
                     window.removeEventListener('pagehide', handlePageHide);
                     document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
                 }
             };
         }
-    }, []);
+    }, [hasAuthenticatedUser]);
 
     const syncMrpDelta = useCallback(async () => {
         if (triggerMrpDeltaRef.current) {

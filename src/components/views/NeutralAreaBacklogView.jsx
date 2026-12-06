@@ -35,8 +35,10 @@ import {
 } from '../../utils/colorQrHelper';
 import {
   isTargetBacklogDeliveryDate,
-  parseCommercialDeliveryDate
+  parseCommercialDeliveryDate,
+  isOrderInNeutralBacklog
 } from '../../services/neutralBacklogSyncService';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 const MONTH_NAMES = [
@@ -230,43 +232,7 @@ const getMonthWeekInfo = (isoDateStr) => {
   };
 };
 
-export const isOrderInNeutralBacklog = (o, alertsMap = null) => {
-  if (!o || o.estadoInterno === 'DESPACHADO' || o.isTerminado) return false;
-  const areaAct = String(o.areaActual || '').trim().toUpperCase();
-  const areaRaw = String(o.area || '').trim().toUpperCase();
-  const estInt = String(o.estadoInterno || '').trim().toUpperCase();
-  const estRaw = String(o.estado || '').trim().toUpperCase();
-
-  if (
-    areaAct === 'ÁREA DE CONSULTA GENERAL' ||
-    areaAct === 'AREA DE CONSULTA GENERAL' ||
-    areaAct === 'ÁREA NEUTRA / BACKLOG' ||
-    areaAct === 'AREA NEUTRA / BACKLOG' ||
-    areaAct === 'AREA_NEUTRA' ||
-    areaRaw === 'AREA_NEUTRA' ||
-    estInt === 'PENDIENTE_INGENIERIA' ||
-    estRaw === 'PENDIENTE_INGENIERIA' ||
-    areaAct === 'COMERCIAL / VENTAS'
-  ) {
-    return true;
-  }
-
-  const hasPlantWork =
-    (Array.isArray(o.bitacoraTurnos) && o.bitacoraTurnos.length > 0) ||
-    (Array.isArray(o.bitacoraCalidad) && o.bitacoraCalidad.length > 0) ||
-    (Array.isArray(o.historial) && o.historial.length > 1);
-
-  if (!hasPlantWork) {
-    const pedKey = String(o.pedidoNum || '').replace(/^#/, '').trim().toUpperCase();
-    const alertDate = alertsMap && pedKey ? alertsMap.get(pedKey)?.fechaEntrega : null;
-    const candidateDate = o.fechaEntregaPrometida || alertDate;
-    if (candidateDate && isTargetBacklogDeliveryDate(candidateDate)) {
-      return true;
-    }
-  }
-
-  return false;
-};
+export { isOrderInNeutralBacklog };
 
 export default function NeutralAreaBacklogView() {
   const {
@@ -275,7 +241,8 @@ export default function NeutralAreaBacklogView() {
     setSelectedOrder,
     supabaseData,
     gridColumns,
-    setGridColumns
+    setGridColumns,
+    supervisorProfile
   } = useAppContext();
 
   const {
@@ -335,6 +302,7 @@ export default function NeutralAreaBacklogView() {
   }, [supabaseData]);
 
   useEffect(() => {
+    if (!supervisorProfile) return undefined;
     let isMounted = true;
 
     const loadCustomDeliveryDates = async () => {
@@ -353,12 +321,14 @@ export default function NeutralAreaBacklogView() {
 
     const loadRibisoftPedidos = async (force = false) => {
       const now = Date.now();
-      if (isFetchingRibi) return;
+      if (!isMounted || isFetchingRibi) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (!force && lastRibiFetchAt > 0 && now - lastRibiFetchAt < 180000) return;
       isFetchingRibi = true;
       setLoadingRibi(true);
       try {
-        await supabase.auth.getSession();
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (!sessionData?.session?.user) return;
         let allRows = [];
         let from = 0;
         const step = 1000;
@@ -481,6 +451,7 @@ export default function NeutralAreaBacklogView() {
     };
 
     const setupRibiChannel = () => {
+      if (!isMounted || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
       cleanupRibiChannel();
       ribiChannel = supabase
         .channel('consulta-general-ribi-realtime')
@@ -489,6 +460,15 @@ export default function NeutralAreaBacklogView() {
     };
 
     setupRibiChannel();
+
+    const handleOnline = () => {
+      setupRibiChannel();
+      loadRibisoftPedidos(true);
+    };
+
+    const handleOffline = () => {
+      cleanupRibiChannel();
+    };
 
     const handlePageShow = (event) => {
       if (!isMounted) return;
@@ -506,6 +486,8 @@ export default function NeutralAreaBacklogView() {
 
     if (typeof window !== 'undefined') {
       window.addEventListener('cdi-erp-synced', handleErpSynced);
+      window.addEventListener('online', handleOnline);
+      window.addEventListener('offline', handleOffline);
       window.addEventListener('pageshow', handlePageShow);
       window.addEventListener('pagehide', handlePageHide);
     }
@@ -515,11 +497,13 @@ export default function NeutralAreaBacklogView() {
       cleanupRibiChannel();
       if (typeof window !== 'undefined') {
         window.removeEventListener('cdi-erp-synced', handleErpSynced);
+        window.removeEventListener('online', handleOnline);
+        window.removeEventListener('offline', handleOffline);
         window.removeEventListener('pageshow', handlePageShow);
         window.removeEventListener('pagehide', handlePageHide);
       }
     };
-  }, []);
+  }, [supervisorProfile]);
 
   /**
    * Unifica en una sola estructura TODOS los ítems de la base de datos:
@@ -1023,14 +1007,9 @@ export default function NeutralAreaBacklogView() {
     filterMode
   ]);
 
-  // Filtrado completo por buscador, cliente, año, mes, semana y modo
+  // Filtrado completo por buscador flexible, cliente, año, mes, semana y modo
   const filteredItems = useMemo(() => {
-    const qLocal = debouncedBacklogSearch.trim().toLowerCase();
-    const qGlobal = (globalSearchTerm || '').trim().toLowerCase();
-    const clientUpper =
-      globalClientFilter && globalClientFilter !== 'Todos'
-        ? globalClientFilter.trim().toUpperCase()
-        : '';
+    const hasClientFilter = globalClientFilter && globalClientFilter !== 'Todos';
 
     return modeScopedItems.filter((item) => {
       const parsedDate = getFilterModeDateInfo(item);
@@ -1052,26 +1031,32 @@ export default function NeutralAreaBacklogView() {
         }
       }
 
-      if (clientUpper) {
-        const cliStr = String(item.cliente || '').toUpperCase();
-        const proyStr = String(item.nombre_proyecto || '').toUpperCase();
-        if (!cliStr.includes(clientUpper) && !proyStr.includes(clientUpper)) {
+      if (hasClientFilter) {
+        if (!matchesFlexibleSearch(globalClientFilter, [item.cliente, item.nombre_proyecto])) {
           return false;
         }
       }
 
-      const matchesQuery = (q) => {
-        if (!q) return true;
-        return (
-          String(item.pedidoNum || '').toLowerCase().includes(q) ||
-          String(item.cliente || '').toLowerCase().includes(q) ||
-          String(item.nombre_proyecto || '').toLowerCase().includes(q) ||
-          String(item.codArticulo || '').toLowerCase().includes(q) ||
-          String(item.nombre || '').toLowerCase().includes(q)
-        );
-      };
+      const itemFields = [
+        item.pedidoNum,
+        item.cliente,
+        item.nombre_proyecto,
+        item.codArticulo,
+        item.codigo_item,
+        item.nombre,
+        item.descripcion,
+        item.areaActual,
+        item.estadoInterno,
+        item.programador,
+        item.categoria,
+        item.notas,
+        item.observaciones_erp
+      ];
 
-      return matchesQuery(qLocal) && matchesQuery(qGlobal);
+      return (
+        matchesFlexibleSearch(debouncedBacklogSearch, itemFields) &&
+        matchesFlexibleSearch(globalSearchTerm, itemFields)
+      );
     });
   }, [
     modeScopedItems,

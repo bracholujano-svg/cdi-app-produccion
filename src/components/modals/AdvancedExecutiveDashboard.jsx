@@ -8,6 +8,7 @@ import { useAppContext } from '../../context/AppContext';
 import { useAppStore } from '../../store/useAppStore';
 import CDILogo from '../ui/CDILogo';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 
 const LEAD_TIME_ESTIMADO = 45; // Días
 const getAreaProgress = (area) => {
@@ -195,19 +196,20 @@ const AdvancedExecutiveDashboard = ({
     // Tabla de Operaciones Filtrada (con debounce y useMemo)
     const tableOrders = useMemo(() => {
         if (isHiddenDrawer) return [];
-        const q = debouncedDashSearch.toLowerCase().trim();
         return orders.filter(o => {
             const matchArea = dashArea === 'TODAS' || o.areaActual === dashArea;
             if (!matchArea) return false;
-            if (!q) return true;
+            if (!debouncedDashSearch.trim()) return true;
             const assigned = Array.isArray(o.asignado_a) ? o.asignado_a.join(" ") : (o.asignado_a || "");
-            return (
-                (o.pedidoNum || "").toLowerCase().includes(q) || 
-                (o.cliente || "").toLowerCase().includes(q) ||
-                (o.codArticulo || "").toLowerCase().includes(q) ||
-                (o.nombre || "").toLowerCase().includes(q) ||
-                assigned.toLowerCase().includes(q)
-            );
+            return matchesFlexibleSearch(debouncedDashSearch, [
+                o.pedidoNum,
+                o.cliente,
+                o.codArticulo,
+                o.nombre,
+                assigned,
+                o.areaActual,
+                o.estadoInterno
+            ]);
         });
     }, [orders, debouncedDashSearch, dashArea, isHiddenDrawer]);
 

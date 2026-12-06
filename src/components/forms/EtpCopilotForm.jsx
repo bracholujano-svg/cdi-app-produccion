@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import localforage from 'localforage';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import {
@@ -41,6 +42,7 @@ import {
 import { supabase } from '../../supabaseClient';
 import { verifySupervisorCredentials } from '../../utils/security';
 import { validatePlantSubmissionText, sanitizeColorEtpPayload } from '../../utils/inputSecurity';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 import {
   ColorQRCodeSVG,
   buildColorQRPayload,
@@ -138,6 +140,42 @@ export default function EtpCopilotForm({
   const [newPastaCode, setNewPastaCode] = useState('');
   const [newPastaName, setNewPastaName] = useState('');
   const [newPastaGramos, setNewPastaGramos] = useState('');
+  const [almacenPastas, setAlmacenPastas] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const processed = await localforage.getItem('cdi_mrp_processed_cache_v3');
+        const list =
+          Array.isArray(processed?.inventario) && processed.inventario.length > 0
+            ? processed.inventario
+            : await localforage.getItem('cdi_mrp_raw_inv_v1');
+        if (active && Array.isArray(list)) {
+          setAlmacenPastas(list);
+        }
+      } catch (_) {}
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const pastaSuggestions = useMemo(() => {
+    const query = `${newPastaCode} ${newPastaName}`.trim();
+    if (!query || !Array.isArray(almacenPastas) || almacenPastas.length === 0) return [];
+    const out = [];
+    for (const item of almacenPastas) {
+      const cod = String(item?.id_referencia || item?.idreferencia || item?.codigo || item?.['Id Referencia'] || '').trim();
+      const desc = String(item?.descripcion || item?.referencia || item?.['Descripcion'] || item?.['Referencia'] || '').trim();
+      if (!cod && !desc) continue;
+      if (matchesFlexibleSearch(query, [cod, desc, item?.grupo, item?.subgrupo])) {
+        out.push({ codigo: cod, nombre: desc });
+        if (out.length >= 6) break;
+      }
+    }
+    return out;
+  }, [newPastaCode, newPastaName, almacenPastas]);
 
   useEffect(() => {
     let unmounted = false;
@@ -1699,35 +1737,55 @@ export default function EtpCopilotForm({
 
                     {/* Agregar pasta o base adicional cuando no está bloqueado */}
                     {!isLocked && !isGeneratingPDF && (
-                      <div className="p-2.5 bg-stone-50 border-t border-stone-200 flex flex-wrap items-center gap-1.5 print:hidden">
-                        <input
-                          type="text"
-                          value={newPastaCode}
-                          onChange={(e) => setNewPastaCode(e.target.value)}
-                          placeholder="Cód."
-                          className="w-20 px-2 py-1.5 rounded-lg border border-stone-300 text-xs font-bold bg-white"
-                        />
-                        <input
-                          type="text"
-                          value={newPastaName}
-                          onChange={(e) => setNewPastaName(e.target.value)}
-                          placeholder="Nombre Pasta / Tinta..."
-                          className="flex-1 min-w-[120px] px-2 py-1.5 rounded-lg border border-stone-300 text-xs font-bold bg-white"
-                        />
-                        <input
-                          type="number"
-                          value={newPastaGramos}
-                          onChange={(e) => setNewPastaGramos(e.target.value)}
-                          placeholder="Gramos"
-                          className="w-20 px-2 py-1.5 rounded-lg border border-stone-300 text-xs font-black bg-white text-right"
-                        />
-                        <button
-                          type="button"
-                          onClick={handleAddManualPasta}
-                          className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1"
-                        >
-                          <Plus size={14} /> Añadir
-                        </button>
+                      <div className="p-2.5 bg-stone-50 border-t border-stone-200 space-y-2 print:hidden">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={newPastaCode}
+                            onChange={(e) => setNewPastaCode(e.target.value)}
+                            placeholder="Cód."
+                            className="w-20 px-2 py-1.5 rounded-lg border border-stone-300 text-xs font-bold bg-white"
+                          />
+                          <input
+                            type="text"
+                            value={newPastaName}
+                            onChange={(e) => setNewPastaName(e.target.value)}
+                            placeholder="Nombre Pasta / Tinta (ej. 840, amarillo)..."
+                            className="flex-1 min-w-[120px] px-2 py-1.5 rounded-lg border border-stone-300 text-xs font-bold bg-white"
+                          />
+                          <input
+                            type="number"
+                            value={newPastaGramos}
+                            onChange={(e) => setNewPastaGramos(e.target.value)}
+                            placeholder="Gramos"
+                            className="w-20 px-2 py-1.5 rounded-lg border border-stone-300 text-xs font-black bg-white text-right"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddManualPasta}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1"
+                          >
+                            <Plus size={14} /> Añadir
+                          </button>
+                        </div>
+                        {pastaSuggestions.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {pastaSuggestions.map((sug, idx) => (
+                              <button
+                                key={`${sug.codigo}_${idx}`}
+                                type="button"
+                                onClick={() => {
+                                  setNewPastaCode(sug.codigo || '');
+                                  setNewPastaName(sug.nombre || sug.codigo || '');
+                                }}
+                                className="px-2 py-1 rounded-md bg-white hover:bg-amber-50 border border-stone-300 text-[11px] font-semibold text-slate-700 truncate max-w-full"
+                              >
+                                <span className="font-mono font-bold text-slate-900">{sug.codigo}</span>{' '}
+                                {sug.nombre}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

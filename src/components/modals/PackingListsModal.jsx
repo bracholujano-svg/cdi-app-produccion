@@ -41,6 +41,7 @@ import { buildCdiLogoHtml } from '../../utils/cdiLogo';
 import { WindowControls, MinimizedWindowDock } from '../ui/WindowControls';
 import { supabase } from '../../supabaseClient';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 
 /**
  * Normaliza el nombre de un área para comparaciones estrictas sin errores de tildes o espacios
@@ -415,12 +416,9 @@ const PackingListsModal = () => {
   // Sugerencias en el buscador superior
   const filteredOrderSuggestions = useMemo(() => {
     if (isMinimized) return [];
-    const q = debouncedSearchPedidoInput.trim().toUpperCase();
-    if (!q) return eligibleEmpaqueOrdersSummary;
-    return eligibleEmpaqueOrdersSummary.filter(
-      (item) =>
-        item.pedidoNum.includes(q) ||
-        (item.cliente && item.cliente.toUpperCase().includes(q))
+    if (!debouncedSearchPedidoInput.trim()) return eligibleEmpaqueOrdersSummary;
+    return eligibleEmpaqueOrdersSummary.filter((item) =>
+      matchesFlexibleSearch(debouncedSearchPedidoInput, [item.pedidoNum, item.cliente])
     );
   }, [eligibleEmpaqueOrdersSummary, debouncedSearchPedidoInput, isMinimized]);
 
@@ -740,14 +738,14 @@ const PackingListsModal = () => {
 
   const pendingEmpaqueProducts = useMemo(() => {
     if (isMinimized) return [];
-    const q = debouncedFilterProductSearch.trim().toUpperCase();
     return orderProductsInEmpaque.filter((item) => {
       if (item.isFullyPacked || item.cantidadPendiente <= 0) return false;
-      if (!q) return true;
-      return (
-        item.codArticulo.toUpperCase().includes(q) ||
-        item.nombre.toUpperCase().includes(q)
-      );
+      if (!debouncedFilterProductSearch.trim()) return true;
+      return matchesFlexibleSearch(debouncedFilterProductSearch, [
+        item.codArticulo,
+        item.nombre,
+        item.estadoInterno
+      ]);
     });
   }, [orderProductsInEmpaque, debouncedFilterProductSearch, isMinimized]);
 
@@ -2205,11 +2203,12 @@ const PackingListsModal = () => {
       .filter((item) => {
         if (historyStatusFilter === 'TERMINADAS' && !item.isTerminada) return false;
         if (historyStatusFilter === 'ACTIVAS' && item.isTerminada) return false;
-        if (!q) return true;
-        return (
-          String(item.pedidoNum || '').toUpperCase().includes(q) ||
-          String(item.cliente || '').toUpperCase().includes(q)
-        );
+        if (!debouncedHistorySearchTerm.trim()) return true;
+        return matchesFlexibleSearch(debouncedHistorySearchTerm, [
+          item.pedidoNum,
+          item.cliente,
+          item.estadoLista
+        ]);
       });
   }, [packingLists, orders, debouncedHistorySearchTerm, historyStatusFilter, isMinimized]);
 

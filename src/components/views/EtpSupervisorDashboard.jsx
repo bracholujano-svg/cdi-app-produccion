@@ -1,21 +1,26 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../supabaseClient';
 import { Beaker, AlertCircle, CheckCircle2, Search, X } from 'lucide-react';
 import EtpCopilotForm from '../forms/EtpCopilotForm';
 import CDILogo from '../ui/CDILogo';
 import { validatePlantSubmissionText, sanitizeColorEtpPayload } from '../../utils/inputSecurity';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 
 const ETP_PENDING_LIGHT_COLS = 'id, sistema_color, codigo_objetivo, color_hexadecimal, estado_aprobacion, created_at';
 
 export default function EtpSupervisorDashboard({ supervisorProfile }) {
     const [pendientes, setPendientes] = useState([]);
+    const [searchPending, setSearchPending] = useState('');
     const [selectedColor, setSelectedColor] = useState(null);
     const [loadingDetailId, setLoadingDetailId] = useState(null);
 
     useEffect(() => {
+        if (!supervisorProfile) return undefined;
+        let isMounted = true;
         fetchPendientes();
 
         const handleEtpPayload = (payload) => {
+            if (!isMounted) return;
             if (payload.eventType === 'DELETE' && payload.old?.id) {
                 setPendientes(prev => prev.filter(c => c.id !== payload.old.id));
                 return;
@@ -50,6 +55,7 @@ export default function EtpSupervisorDashboard({ supervisorProfile }) {
             }
         };
         const setupChannel = () => {
+            if (!isMounted || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
             cleanupChannel();
             channel = supabase
                 .channel('etp_pendientes')
@@ -59,6 +65,13 @@ export default function EtpSupervisorDashboard({ supervisorProfile }) {
 
         setupChannel();
 
+        const handleOnline = () => {
+            setupChannel();
+            fetchPendientes();
+        };
+        const handleOffline = () => {
+            cleanupChannel();
+        };
         const handlePageShow = (event) => {
             if (event?.persisted) {
                 setupChannel();
@@ -72,18 +85,23 @@ export default function EtpSupervisorDashboard({ supervisorProfile }) {
         };
 
         if (typeof window !== 'undefined') {
+            window.addEventListener('online', handleOnline);
+            window.addEventListener('offline', handleOffline);
             window.addEventListener('pageshow', handlePageShow);
             window.addEventListener('pagehide', handlePageHide);
         }
 
         return () => {
+            isMounted = false;
             cleanupChannel();
             if (typeof window !== 'undefined') {
+                window.removeEventListener('online', handleOnline);
+                window.removeEventListener('offline', handleOffline);
                 window.removeEventListener('pageshow', handlePageShow);
                 window.removeEventListener('pagehide', handlePageHide);
             }
         };
-    }, []);
+    }, [supervisorProfile]);
 
     const fetchPendientes = async () => {
         try {
@@ -175,6 +193,17 @@ export default function EtpSupervisorDashboard({ supervisorProfile }) {
         }
     };
 
+    const filteredPendientes = useMemo(() => {
+        if (!searchPending.trim()) return pendientes;
+        return pendientes.filter((c) =>
+            matchesFlexibleSearch(searchPending, [
+                c.codigo_objetivo,
+                c.sistema_color,
+                c.estado_aprobacion
+            ])
+        );
+    }, [pendientes, searchPending]);
+
     return (
         <div className="p-4 md:p-6 max-w-6xl mx-auto">
             <div className="bg-white dark:bg-[#111827] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs px-5 py-4 mb-6 flex items-center justify-between gap-4 flex-wrap">
@@ -198,21 +227,47 @@ export default function EtpSupervisorDashboard({ supervisorProfile }) {
 
             {!selectedColor ? (
                 <div className="bg-white dark:bg-[#111827] rounded-2xl shadow-xs border border-slate-200 dark:border-slate-800 p-6">
-                    <h2 className="text-base font-bold mb-4 flex items-center gap-2 text-slate-900 dark:text-slate-100">
-                        Nuevos Colores Pendientes de Aprobación
-                        <span className="text-xs font-bold tabular-nums px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                            {pendientes.length}
-                        </span>
-                    </h2>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                        <h2 className="text-base font-bold flex items-center gap-2 text-slate-900 dark:text-slate-100">
+                            Nuevos Colores Pendientes de Aprobación
+                            <span className="text-xs font-bold tabular-nums px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                {filteredPendientes.length}
+                            </span>
+                        </h2>
+                        <div className="relative w-full sm:w-72">
+                            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                                type="text"
+                                value={searchPending}
+                                onChange={(e) => setSearchPending(e.target.value)}
+                                placeholder="Buscar código o sistema..."
+                                className="w-full pl-9 pr-8 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/40"
+                            />
+                            {searchPending && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearchPending('')}
+                                    aria-label="Limpiar búsqueda de pendientes"
+                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                >
+                                    <X className="w-3.5 h-3.5" />
+                                </button>
+                            )}
+                        </div>
+                    </div>
                     
-                    {pendientes.length === 0 ? (
+                    {filteredPendientes.length === 0 ? (
                         <div className="text-center py-10">
                             <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto mb-3 opacity-60" />
-                            <p className="text-sm font-medium text-slate-500 dark:text-slate-400">No hay fórmulas pendientes de revisión.</p>
+                            <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
+                                {pendientes.length === 0
+                                    ? 'No hay fórmulas pendientes de revisión.'
+                                    : 'No hay pendientes que coincidan con tu búsqueda.'}
+                            </p>
                         </div>
                     ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                            {pendientes.map(color => (
+                            {filteredPendientes.map(color => (
                                 <div
                                     key={color.id}
                                     onClick={() => handleSelectPendingColor(color)}

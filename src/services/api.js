@@ -13,15 +13,16 @@ import {
     validateLoginCredentials,
     validateRegisterInput
 } from '../utils/inputSecurity';
+import { matchesFlexibleSearch, normalizeSearchText } from '../utils/searchFilter';
 
 export { isUnassignedErpBulkImport };
 
 export const searchInRibisoft = async (pedidoBusqueda, articuloBusqueda) => {
     return new Promise(async (resolve, reject) => {
-        const pTerm = sanitizePostgrestSearchTerm(pedidoBusqueda || "", 40);
-        const aTerm = sanitizePostgrestSearchTerm(articuloBusqueda || "", 40);
-        if (!pTerm && !aTerm) return reject("INGRESAR PEDIDO O ÚLTIMOS DÍGITOS DEL ARTÍCULO.");
-        if (aTerm && aTerm.length < 3) return reject("INGRESA AL MENOS 3 DÍGITOS DEL ARTÍCULO.");
+        const pTerm = sanitizePostgrestSearchTerm(pedidoBusqueda || "", 60);
+        const aTerm = sanitizePostgrestSearchTerm(articuloBusqueda || "", 60);
+        if (!pTerm && !aTerm) return reject("INGRESAR PEDIDO O FRAGMENTO DEL ARTÍCULO.");
+        if (aTerm && aTerm.length < 2) return reject("INGRESA AL MENOS 2 CARACTERES DEL ARTÍCULO.");
 
         try {
             const { data: { session } } = await supabase.auth.getSession();
@@ -41,9 +42,24 @@ export const searchInRibisoft = async (pedidoBusqueda, articuloBusqueda) => {
                 lockoutMs: 30 * 1000
             });
 
-            let query = supabase.from('ribisoft_pedidos').select('*').limit(100);
-            if (pTerm) query = query.ilike('PedidoSIN', `%${pTerm}%`);
-            if (aTerm) query = query.ilike('Código Ítem', `%${aTerm}%`);
+            const pTokens = normalizeSearchText(pTerm).split(' ').filter(Boolean);
+            const aTokens = normalizeSearchText(aTerm).split(' ').filter(Boolean);
+            const primaryPToken = pTokens.reduce((best, t) => (t.length > best.length ? t : best), pTerm);
+            const primaryAToken = aTokens.reduce((best, t) => (t.length > best.length ? t : best), aTerm);
+
+            let query = supabase.from('ribisoft_pedidos').select('*').limit(150);
+            if (primaryPToken) {
+                const safeP = sanitizePostgrestSearchTerm(primaryPToken, 40) || pTerm;
+                query = query.ilike('PedidoSIN', `%${safeP}%`);
+            }
+            if (primaryAToken) {
+                const safeA = sanitizePostgrestSearchTerm(primaryAToken, 40) || aTerm;
+                if (/^\d+$/.test(safeA)) {
+                    query = query.ilike('Código Ítem', `%${safeA}%`);
+                } else {
+                    query = query.or(`"Código Ítem".ilike.%${safeA}%,Descripción.ilike.%${safeA}%`);
+                }
+            }
             
             const { data, error } = await query;
             if (error) throw error;
@@ -75,9 +91,17 @@ export const searchInRibisoft = async (pedidoBusqueda, articuloBusqueda) => {
                     observaciones_erp: item['observaciones_erp'] ?? null
                 }));
 
+                const filteredData = rawMappedData.filter((row) => {
+                    const okPedido = !pTerm || matchesFlexibleSearch(pTerm, [row.pedido, row.cliente, row.proyecto]);
+                    const okArt = !aTerm || matchesFlexibleSearch(aTerm, [row.articulo, row.descripcion, row.nombre, row.categoria]);
+                    return okPedido && okArt;
+                });
+
+                const finalSource = filteredData.length > 0 ? filteredData : rawMappedData;
+
                 // Deduplicar por (pedido + descripción normalizada) priorizando la fila que SÍ tiene código de artículo
                 const dedupMap = new Map();
-                for (const row of rawMappedData) {
+                for (const row of finalSource) {
                     const normDesc = String(row.descripcion || '').trim().toUpperCase().replace(/\s+/g, ' ');
                     const key = `${row.pedido}__${normDesc || row.articulo}`;
                     const existing = dedupMap.get(key);

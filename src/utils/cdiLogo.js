@@ -56,10 +56,6 @@ export const preloadCdiLogoBase64 = () => {
   return preloadPromise;
 };
 
-if (typeof window !== 'undefined') {
-  preloadCdiLogoBase64();
-}
-
 export const getCdiLogoSrc = () => {
   if (cachedCdiLogoBase64) return cachedCdiLogoBase64;
   if (typeof window !== 'undefined' && window.location?.origin) {
@@ -71,6 +67,9 @@ export const getCdiLogoSrc = () => {
 export const CDI_LOGO_DATA_URI = CDI_LOGO_URL;
 
 export const buildCdiLogoHtml = (heightPx = 48, extraStyle = '') => {
+  if (!cachedCdiLogoBase64 && typeof window !== 'undefined') {
+    preloadCdiLogoBase64();
+  }
   const safeH = Number(heightPx) || 48;
   const proportionalW = Math.round(safeH * CDI_LOGO_ASPECT_RATIO * 10) / 10;
   return `<img src="${getCdiLogoSrc()}" crossorigin="anonymous" alt="CDI Exhibiciones" width="${Math.round(proportionalW)}" height="${safeH}" style="height:${safeH}px;width:${proportionalW}px;object-fit:contain;display:block;background:transparent;${extraStyle}" />`;

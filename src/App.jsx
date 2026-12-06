@@ -1,7 +1,7 @@
-import EtpSupervisorDashboard from './components/views/EtpSupervisorDashboard';
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { supabase } from './supabaseClient';
 import { deepSanitize } from './utils/security';
+import { matchesFlexibleSearch } from './utils/searchFilter';
 import {
   validatePlantSubmissionText,
   sanitizePlantText,
@@ -26,38 +26,59 @@ import { executeExcelSearch, fillFormWithResult as fillFormWithResultWrapper } f
 
 import FilterControls from './components/ui/FilterControls';
 import OrderGrid from './components/lists/OrderGrid';
-import MaterialsAlertModal from './components/modals/MaterialsAlertModal';
-import CoordViewModal from './components/modals/CoordViewModal';
-import ReportConfigModal from './components/modals/ReportConfigModal';
-import PlantPlannerModal from './components/modals/PlantPlannerModal';
-import PackingListsModal from './components/modals/PackingListsModal';
-import QRScannerModal from './components/modals/QRScannerModal';
 import { parseCdiQRCodePayload, buildProductBlueprintQrPayload, findProductByBlueprintQr } from './utils/colorQrHelper';
 
 import { useAppStore } from './store/useAppStore';
 
-import GroupDetailsModal from './components/orders/GroupDetailsModal';
-import AddOrderModal from './components/orders/AddOrderModal';
-import RecetarioModal from './components/orders/RecetarioModal';
-import ReceptionModal from './components/orders/ReceptionModal';
-import CoordinationModal from './components/orders/CoordinationModal';
-import ReportPreviewModal from './components/orders/ReportPreviewModal';
-import OrderDetailsModal from './components/orders/OrderDetailsModal';
-import BulkOrderDetailsModal from './components/orders/BulkOrderDetailsModal';
 import OrderCard from './components/orders/OrderCard';
 import Header from './components/layout/Header';
 import Sidebar from './components/layout/Sidebar';
 import IndicatorsDrawer from './components/layout/IndicatorsDrawer';
-import QualityDashboardModal from './components/modals/QualityDashboardModal';
-import LogisticsDispatchModal from './components/modals/LogisticsDispatchModal';
 import LoginScreen from './components/auth/LoginScreen';
-import AdvancedExecutiveDashboard from './components/modals/AdvancedExecutiveDashboard';
-import DossierDashboard from './components/views/DossierDashboard';
-import TVMonitorBoard from './components/views/TVMonitorBoard';
-import DispatchHistoryTable from './components/views/DispatchHistoryTable';
-import PublicPdfViewer from './components/views/PublicPdfViewer';
-import NeutralAreaBacklogView, { isOrderInNeutralBacklog } from './components/views/NeutralAreaBacklogView';
-import { syncNov2026And2027OrdersToNeutralArea } from './services/neutralBacklogSyncService';
+import {
+  isOrderInNeutralBacklog,
+  syncNov2026And2027OrdersToNeutralArea
+} from './services/neutralBacklogSyncService';
+
+// Vistas secundarias y modales pesados cargados bajo demanda (Code Splitting)
+const EtpSupervisorDashboard = lazy(() => import('./components/views/EtpSupervisorDashboard'));
+const NeutralAreaBacklogView = lazy(() => import('./components/views/NeutralAreaBacklogView'));
+const DispatchHistoryTable = lazy(() => import('./components/views/DispatchHistoryTable'));
+const DossierDashboard = lazy(() => import('./components/views/DossierDashboard'));
+const TVMonitorBoard = lazy(() => import('./components/views/TVMonitorBoard'));
+const PublicPdfViewer = lazy(() => import('./components/views/PublicPdfViewer'));
+const PackingListsModal = lazy(() => import('./components/modals/PackingListsModal'));
+const PlantPlannerModal = lazy(() => import('./components/modals/PlantPlannerModal'));
+const QualityDashboardModal = lazy(() => import('./components/modals/QualityDashboardModal'));
+const AdvancedExecutiveDashboard = lazy(() => import('./components/modals/AdvancedExecutiveDashboard'));
+const QRScannerModal = lazy(() => import('./components/modals/QRScannerModal'));
+const MaterialsAlertModal = lazy(() => import('./components/modals/MaterialsAlertModal'));
+const CoordViewModal = lazy(() => import('./components/modals/CoordViewModal'));
+const ReportConfigModal = lazy(() => import('./components/modals/ReportConfigModal'));
+const LogisticsDispatchModal = lazy(() => import('./components/modals/LogisticsDispatchModal'));
+const GroupDetailsModal = lazy(() => import('./components/orders/GroupDetailsModal'));
+const AddOrderModal = lazy(() => import('./components/orders/AddOrderModal'));
+const RecetarioModal = lazy(() => import('./components/orders/RecetarioModal'));
+const ReceptionModal = lazy(() => import('./components/orders/ReceptionModal'));
+const CoordinationModal = lazy(() => import('./components/orders/CoordinationModal'));
+const ReportPreviewModal = lazy(() => import('./components/orders/ReportPreviewModal'));
+const OrderDetailsModal = lazy(() => import('./components/orders/OrderDetailsModal'));
+const BulkOrderDetailsModal = lazy(() => import('./components/orders/BulkOrderDetailsModal'));
+
+const LazyFallbackOverlay = (
+  <div className="fixed inset-0 z-[120] bg-slate-900/20 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
+    <div className="px-4 py-2.5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 shadow-lg text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
+      <span className="w-3.5 h-3.5 rounded-full border-2 border-slate-400 border-t-[#D4AF37] animate-spin" />
+      Cargando módulo...
+    </div>
+  </div>
+);
+
+const LazyInlineFallback = (
+  <div className="w-full py-16 flex items-center justify-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+    Cargando vista...
+  </div>
+);
 import { ErrorBoundary } from './components/ErrorBoundary';
 function MainApp() {
 
@@ -1048,8 +1069,7 @@ const {
   }, [setActiveAlertMaterials, setShowMaterialsAlertModal]);
 
   const filteredOrders = React.useMemo(() => {
-    const st = searchTerm.toLowerCase().trim();
-    const searchTerms = st ? st.split(/\s+/) : [];
+    const hasSearch = Boolean(searchTerm && searchTerm.trim());
     const filterUpper = clientFilter.toUpperCase();
 
     return orders.filter(o => {
@@ -1060,12 +1080,17 @@ const {
           return false;
       }
       
-      const matchSearch = searchTerms.length === 0 || searchTerms.every(term => 
-          (String(o.pedidoNum || "")).toLowerCase().includes(term) || 
-          (String(o.nombre || "")).toLowerCase().includes(term) || 
-          (String(o.codArticulo || "")).toLowerCase().includes(term) ||
-          (String(o.cliente || "")).toLowerCase().includes(term)
-      );
+      const matchSearch = !hasSearch || matchesFlexibleSearch(searchTerm, [
+          o.pedidoNum,
+          o.nombre,
+          o.codArticulo,
+          o.cliente,
+          o.proyecto,
+          o.areaActual,
+          o.estadoInterno,
+          o.categoria,
+          o.programador
+      ]);
 
       if (!matchSearch) return false;
 
@@ -1188,178 +1213,186 @@ const {
 
       
 
-      {viewFilter === 'AREA_NEUTRA' ? (
-        <NeutralAreaBacklogView />
-      ) : viewFilter === 'DESPACHADOS' ? (
-        <DispatchHistoryTable 
-          filteredOrders={filteredOrders}
-          groupedArray={groupedArray}
-          paginatedGroups={paginatedGroups}
-          gridColsClass={gridColsClass}
-          totalPages={totalPages}
-          currentPage={currentPage}
-          setCurrentPage={setCurrentPage}
-          onSelectGroup={handleSelectGroup}
-          onSelectOrder={handleSelectOrder}
-          ordersByPedidoMap={ordersByPedidoMap}
-          viewFilter={viewFilter}
-          areaFilter={areaFilter}
-          inventoryReservations={inventoryReservations}
-          onOpenMaterialsAlert={handleOpenMaterialsAlert}
-        />
-      ) : (
-        <OrderGrid 
-          gridColsClass={gridColsClass} 
-          paginatedGroups={paginatedGroups} 
-          groupedArray={groupedArray} 
-          totalPages={totalPages} 
-          currentPage={currentPage} 
-          setCurrentPage={setCurrentPage}
-          ordersByPedidoMap={ordersByPedidoMap}
-          viewFilter={viewFilter}
-          areaFilter={areaFilter}
-          inventoryReservations={inventoryReservations}
-          onOpenGroup={handleSelectGroup}
-          onOpenMaterialsAlert={handleOpenMaterialsAlert}
-        />
-      )}
+      <main id="main-content" className="w-full">
+        {viewFilter === 'AREA_NEUTRA' ? (
+          <Suspense fallback={LazyInlineFallback}>
+            <NeutralAreaBacklogView />
+          </Suspense>
+        ) : viewFilter === 'DESPACHADOS' ? (
+          <Suspense fallback={LazyInlineFallback}>
+            <DispatchHistoryTable 
+              filteredOrders={filteredOrders}
+              groupedArray={groupedArray}
+              paginatedGroups={paginatedGroups}
+              gridColsClass={gridColsClass}
+              totalPages={totalPages}
+              currentPage={currentPage}
+              setCurrentPage={setCurrentPage}
+              onSelectGroup={handleSelectGroup}
+              onSelectOrder={handleSelectOrder}
+              ordersByPedidoMap={ordersByPedidoMap}
+              viewFilter={viewFilter}
+              areaFilter={areaFilter}
+              inventoryReservations={inventoryReservations}
+              onOpenMaterialsAlert={handleOpenMaterialsAlert}
+            />
+          </Suspense>
+        ) : (
+          <OrderGrid 
+            gridColsClass={gridColsClass} 
+            paginatedGroups={paginatedGroups} 
+            groupedArray={groupedArray} 
+            totalPages={totalPages} 
+            currentPage={currentPage} 
+            setCurrentPage={setCurrentPage}
+            ordersByPedidoMap={ordersByPedidoMap}
+            viewFilter={viewFilter}
+            areaFilter={areaFilter}
+            inventoryReservations={inventoryReservations}
+            onOpenGroup={handleSelectGroup}
+            onOpenMaterialsAlert={handleOpenMaterialsAlert}
+          />
+        )}
+      </main>
 
-      {Boolean(activeGroupObj) && (
-        <GroupDetailsModal activeGroupObj={activeGroupObj} handleImageUpload={handleImageUpload} addShiftNote={addShiftNote} toggleMic={toggleMic} isListening={isListening} activeDictationTarget={activeDictationTarget} />
-      )}
+      <Suspense fallback={LazyFallbackOverlay}>
+        {Boolean(activeGroupObj) && (
+          <GroupDetailsModal activeGroupObj={activeGroupObj} handleImageUpload={handleImageUpload} addShiftNote={addShiftNote} toggleMic={toggleMic} isListening={isListening} activeDictationTarget={activeDictationTarget} />
+        )}
 
-      {showRecetarioModal && <RecetarioModal />}
-      {showReceptionModal && (
-        <ReceptionModal processReception={processReception} processBulkReception={processBulkReception} />
-      )}
+        {showRecetarioModal && <RecetarioModal />}
+        {showReceptionModal && (
+          <ReceptionModal processReception={processReception} processBulkReception={processBulkReception} />
+        )}
 
-      {showAddModal && (
-        <AddOrderModal createOrder={createOrder} createBulkOrders={createBulkOrders} doExcelSearch={doExcelSearch} />
-      )}
+        {showAddModal && (
+          <AddOrderModal createOrder={createOrder} createBulkOrders={createBulkOrders} doExcelSearch={doExcelSearch} />
+        )}
 
-      {Boolean(selectedOrder) && (
-        <OrderDetailsModal 
-          handleImageUpload={handleImageUpload}
-          addShiftNote={addShiftNote}
-          addQualityNote={addQualityNote}
-          updateTransfer={updateTransfer}
-          shareToWhatsApp={shareToWhatsApp}
-          toggleMic={toggleMic}
-          isListening={isListening}
-          activeDictationTarget={activeDictationTarget}
-        />
-      )}
-      
-      {showBulkModal && (
-        <BulkOrderDetailsModal
-          handleImageUpload={handleImageUpload}
-          addShiftNote={(isTerminadoFlag) => handleBulkShiftNote(selectedBulkOrders.map(o => o.id), isTerminadoFlag)}
-          addQualityNote={() => handleBulkQualityNote(selectedBulkOrders.map(o => o.id))}
-          updateTransfer={handleBulkTransfer}
-          toggleMic={toggleMic}
-          isListening={isListening}
-          activeDictationTarget={activeDictationTarget}
-        />
-      )}
+        {Boolean(selectedOrder) && (
+          <OrderDetailsModal 
+            handleImageUpload={handleImageUpload}
+            addShiftNote={addShiftNote}
+            addQualityNote={addQualityNote}
+            updateTransfer={updateTransfer}
+            shareToWhatsApp={shareToWhatsApp}
+            toggleMic={toggleMic}
+            isListening={isListening}
+            activeDictationTarget={activeDictationTarget}
+          />
+        )}
+        
+        {showBulkModal && (
+          <BulkOrderDetailsModal
+            handleImageUpload={handleImageUpload}
+            addShiftNote={(isTerminadoFlag) => handleBulkShiftNote(selectedBulkOrders.map(o => o.id), isTerminadoFlag)}
+            addQualityNote={() => handleBulkQualityNote(selectedBulkOrders.map(o => o.id))}
+            updateTransfer={handleBulkTransfer}
+            toggleMic={toggleMic}
+            isListening={isListening}
+            activeDictationTarget={activeDictationTarget}
+          />
+        )}
 
-      {showPlantPlannerModal && (
-        <PlantPlannerModal 
-          orders={orders} 
-          setShowPlantPlannerModal={setShowPlantPlannerModal} 
-          addItemToCoordList={addItemToCoordList}
-          saveBatchCoordination={saveBatchCoordination}
-          deleteAlert={deleteAlert}
-        />
-      )}
-
-      {showPackingListsModal && (
-        <PackingListsModal />
-      )}
-
-      {showEtpSupervisorModal && (
-        <div className="fixed inset-0 bg-black/80 z-[100] flex items-center justify-center p-2 sm:p-4">
-            <div className="w-full max-w-[96vw] xl:max-w-[92vw] max-h-[95vh] overflow-y-auto bg-slate-50 dark:bg-[#0f172a] rounded-3xl relative shadow-2xl">
-                <button onClick={() => setShowEtpSupervisorModal(false)} className="absolute top-4 right-4 z-50 p-2 bg-slate-200 dark:bg-slate-800 rounded-full hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-                </button>
-                <div className="p-4">
-                    <EtpSupervisorDashboard supervisorProfile={supervisorProfile} />
-                </div>
-            </div>
-        </div>
-      )}
-
-      
-      {showDispatchModal && (
-        <LogisticsDispatchModal 
-          isOpen={showDispatchModal}
-          orders={dispatchOrders}
-          onClose={closeDispatchModal}
-          onConfirm={async (payload) => {
-            await handleFinalDispatch(payload.ids, payload);
-            closeDispatchModal();
-          }}
-        />
-      )}
-
-      {showQualityModal && (
-        <QualityDashboardModal 
+        {showPlantPlannerModal && (
+          <PlantPlannerModal 
             orders={orders} 
-            coordinationAlerts={coordinationAlerts} 
-            onClose={() => setShowQualityModal(false)} 
-        />
-      )}
+            setShowPlantPlannerModal={setShowPlantPlannerModal} 
+            addItemToCoordList={addItemToCoordList}
+            saveBatchCoordination={saveBatchCoordination}
+            deleteAlert={deleteAlert}
+          />
+        )}
 
-      {showDashboardModal && (
-        <AdvancedExecutiveDashboard 
-            orders={orders} 
-            coordinationAlerts={coordinationAlerts} 
-            onClose={() => setShowDashboardModal(false)} 
-        />
-      )}
+        {showPackingListsModal && (
+          <PackingListsModal />
+        )}
 
-      {showDossierModal && (
-        <DossierDashboard />
-      )}
+        {showEtpSupervisorModal && (
+          <div className="fixed inset-0 bg-black/80 z-[100] flex items-center justify-center p-2 sm:p-4">
+              <div className="w-full max-w-[96vw] xl:max-w-[92vw] max-h-[95vh] overflow-y-auto bg-slate-50 dark:bg-[#0f172a] rounded-3xl relative shadow-2xl">
+                  <button onClick={() => setShowEtpSupervisorModal(false)} className="absolute top-4 right-4 z-50 p-2 bg-slate-200 dark:bg-slate-800 rounded-full hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                  </button>
+                  <div className="p-4">
+                      <EtpSupervisorDashboard supervisorProfile={supervisorProfile} />
+                  </div>
+              </div>
+          </div>
+        )}
 
-      {showTVMonitor && (
-        <TVMonitorBoard 
-            allOrders={orders} 
-            coordinationAlerts={coordinationAlerts}
-            onClose={() => setShowTVMonitor(false)} 
-        />
-      )}
+        
+        {showDispatchModal && (
+          <LogisticsDispatchModal 
+            isOpen={showDispatchModal}
+            orders={dispatchOrders}
+            onClose={closeDispatchModal}
+            onConfirm={async (payload) => {
+              await handleFinalDispatch(payload.ids, payload);
+              closeDispatchModal();
+            }}
+          />
+        )}
 
-      {showCoordinationModal && (
-        <CoordinationModal addItemToCoordList={addItemToCoordList} saveBatchCoordination={saveBatchCoordination} />
-      )}
+        {showQualityModal && (
+          <QualityDashboardModal 
+              orders={orders} 
+              coordinationAlerts={coordinationAlerts} 
+              onClose={() => setShowQualityModal(false)} 
+          />
+        )}
 
-      {showReportPreviewModal && <ReportPreviewModal />}
+        {showDashboardModal && (
+          <AdvancedExecutiveDashboard 
+              orders={orders} 
+              coordinationAlerts={coordinationAlerts} 
+              onClose={() => setShowDashboardModal(false)} 
+          />
+        )}
 
-      {showQRScannerModal && <QRScannerModal />}
+        {showDossierModal && (
+          <DossierDashboard />
+        )}
 
-      {showCoordViewModal && <CoordViewModal deleteAlert={deleteAlert} />}
+        {showTVMonitor && (
+          <TVMonitorBoard 
+              allOrders={orders} 
+              coordinationAlerts={coordinationAlerts}
+              onClose={() => setShowTVMonitor(false)} 
+          />
+        )}
 
-      {showReportConfigModal && (
-        <ReportConfigModal 
-          repSupervisor={repSupervisor} setRepSupervisor={setRepSupervisor}
-          repDateStart={repDateStart} setRepDateStart={setRepDateStart}
-          repTimeStart={repTimeStart} setRepTimeStart={setRepTimeStart}
-          repDateEnd={repDateEnd} setRepDateEnd={setRepDateEnd}
-          repTimeEnd={repTimeEnd} setRepTimeEnd={setRepTimeEnd}
-          generateShiftReport={generateShiftReport}
-          setShowReportConfigModal={setShowReportConfigModal}
-        />
-      )}
+        {showCoordinationModal && (
+          <CoordinationModal addItemToCoordList={addItemToCoordList} saveBatchCoordination={saveBatchCoordination} />
+        )}
 
-      
+        {showReportPreviewModal && <ReportPreviewModal />}
 
-      {showMaterialsAlertModal && (
-        <MaterialsAlertModal 
-          activeAlertMaterials={activeAlertMaterials} 
-          setShowMaterialsAlertModal={setShowMaterialsAlertModal} 
-        />
-      )}
+        {showQRScannerModal && <QRScannerModal />}
+
+        {showCoordViewModal && <CoordViewModal deleteAlert={deleteAlert} />}
+
+        {showReportConfigModal && (
+          <ReportConfigModal 
+            repSupervisor={repSupervisor} setRepSupervisor={setRepSupervisor}
+            repDateStart={repDateStart} setRepDateStart={setRepDateStart}
+            repTimeStart={repTimeStart} setRepTimeStart={setRepTimeStart}
+            repDateEnd={repDateEnd} setRepDateEnd={setRepDateEnd}
+            repTimeEnd={repTimeEnd} setRepTimeEnd={setRepTimeEnd}
+            generateShiftReport={generateShiftReport}
+            setShowReportConfigModal={setShowReportConfigModal}
+          />
+        )}
+
+        
+
+        {showMaterialsAlertModal && (
+          <MaterialsAlertModal 
+            activeAlertMaterials={activeAlertMaterials} 
+            setShowMaterialsAlertModal={setShowMaterialsAlertModal} 
+          />
+        )}
+      </Suspense>
 
       {/* MODAL DE CONFIRMACIÓN DE ENTREGA DE SECCIÓN Y CIERRE AUTOMÁTICO EN CASCADA */}
       {showTransferSuccessModal && (
@@ -1400,7 +1433,9 @@ export default function App() {
   if (typeof window !== 'undefined' && window.location?.search?.includes('cdi_doc=1')) {
     return (
       <ErrorBoundary>
-        <PublicPdfViewer />
+        <Suspense fallback={LazyInlineFallback}>
+          <PublicPdfViewer />
+        </Suspense>
       </ErrorBoundary>
     );
   }

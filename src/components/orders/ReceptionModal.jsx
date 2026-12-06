@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Camera, CheckCircle, AlertTriangle, MessageSquare, ImageIcon, Info, QrCode } from 'lucide-react';
+import { Camera, CheckCircle, AlertTriangle, MessageSquare, ImageIcon, Info, QrCode, Search } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import { CONFIG_PROCESOS } from '../../utils/constants';
 import { compressImageForUpload } from '../../utils/imageCompression';
 import { safeOpenEvidenceUrl } from '../../utils/inputSecurity';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 
 const ReceptionModal = ({ processReception, processBulkReception }) => {
     const { 
@@ -20,6 +21,7 @@ const ReceptionModal = ({ processReception, processBulkReception }) => {
     const [receptionNotes, setReceptionNotes] = useState("");
     const [errorMsg, setErrorMsg] = useState("");
     const [qrDetectedBanner, setQrDetectedBanner] = useState(null);
+    const [searchReception, setSearchReception] = useState("");
 
     useEffect(() => {
         if (!showReceptionModal || !scannedQrTarget || scannedQrTarget.type !== 'RECEPCION_QR') {
@@ -77,13 +79,24 @@ const ReceptionModal = ({ processReception, processBulkReception }) => {
     if (!showReceptionModal) return null;
 
     // 1. ITEMS PENDIENTES
-    const pendingItems = orders.filter(o => 
-        o?.transferenciaPendiente && 
-        (areaFilter === 'Todas' ||
-         areaFilter === 'Administrador / Todos' ||
-         o.transferenciaPendiente.haciaArea === areaFilter ||
-         (qrDetectedBanner && o.id === qrDetectedBanner.orderId))
-    );
+    const pendingItems = orders.filter(o => {
+        if (!o?.transferenciaPendiente) return false;
+        const matchesArea =
+            areaFilter === 'Todas' ||
+            areaFilter === 'Administrador / Todos' ||
+            o.transferenciaPendiente.haciaArea === areaFilter ||
+            (qrDetectedBanner && o.id === qrDetectedBanner.orderId);
+        if (!matchesArea) return false;
+        if (!searchReception.trim()) return true;
+        return matchesFlexibleSearch(searchReception, [
+            o.pedidoNum,
+            o.codArticulo,
+            o.nombre,
+            o.cliente,
+            o.areaActual,
+            o.transferenciaPendiente?.haciaArea
+        ]);
+    });
 
     const pendingGroups = pendingItems.reduce((acc, item) => {
         if (!acc[item.pedidoNum]) acc[item.pedidoNum] = [];
@@ -92,10 +105,20 @@ const ReceptionModal = ({ processReception, processBulkReception }) => {
     }, {});
 
     // 2. ITEMS RECHAZADOS (Devueltos a mi área)
-    const rejectedItems = orders.filter(o => 
-        o && (areaFilter === 'Todas' || areaFilter === 'Administrador / Todos' || o.areaActual === areaFilter) &&
-        (o.estadoInterno || "").startsWith("RECHAZADO POR")
-    );
+    const rejectedItems = orders.filter(o => {
+        if (!o) return false;
+        const matchesArea = areaFilter === 'Todas' || areaFilter === 'Administrador / Todos' || o.areaActual === areaFilter;
+        if (!matchesArea || !(o.estadoInterno || "").startsWith("RECHAZADO POR")) return false;
+        if (!searchReception.trim()) return true;
+        return matchesFlexibleSearch(searchReception, [
+            o.pedidoNum,
+            o.codArticulo,
+            o.nombre,
+            o.cliente,
+            o.areaActual,
+            o.estadoInterno
+        ]);
+    });
 
     const rejectedGroups = rejectedItems.reduce((acc, item) => {
         if (!acc[item.pedidoNum]) acc[item.pedidoNum] = [];
@@ -211,6 +234,8 @@ const ReceptionModal = ({ processReception, processBulkReception }) => {
                             <img
                                 src="/cdi-logo.png"
                                 alt="CDI Exhibiciones"
+                                width="400"
+                                height="332"
                                 className="h-10 w-auto object-contain drop-shadow-sm shrink-0"
                             />
                             <div>
@@ -233,6 +258,16 @@ const ReceptionModal = ({ processReception, processBulkReception }) => {
                 <div className="flex-1 overflow-hidden flex flex-col md:flex-row">
                     {/* LIST VIEW (Izquierda) */}
                     <div className="w-full md:w-1/2 overflow-y-auto custom-scrollbar border-r border-[var(--color-border)] p-4 space-y-4">
+                        <div className="relative">
+                            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                            <input
+                                type="text"
+                                value={searchReception}
+                                onChange={(e) => setSearchReception(e.target.value)}
+                                placeholder="Filtrar por pedido, artículo, cliente o área..."
+                                className="w-full pl-9 pr-3 py-2 rounded-xl theme-bg-input border theme-border text-xs md:text-sm font-semibold theme-text-main outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+                            />
+                        </div>
                         
                         {activeTab === 'PENDIENTES' && (
                             Object.keys(pendingGroups).length === 0 ? (

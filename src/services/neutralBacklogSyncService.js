@@ -220,6 +220,44 @@ const fetchFilteredRows = async (tableName, selectCols, filterFn = null, maxRows
   return all;
 };
 
+export const isOrderInNeutralBacklog = (o, alertsMap = null) => {
+  if (!o || o.estadoInterno === 'DESPACHADO' || o.isTerminado) return false;
+  const areaAct = String(o.areaActual || '').trim().toUpperCase();
+  const areaRaw = String(o.area || '').trim().toUpperCase();
+  const estInt = String(o.estadoInterno || '').trim().toUpperCase();
+  const estRaw = String(o.estado || '').trim().toUpperCase();
+
+  if (
+    areaAct === 'ÁREA DE CONSULTA GENERAL' ||
+    areaAct === 'AREA DE CONSULTA GENERAL' ||
+    areaAct === 'ÁREA NEUTRA / BACKLOG' ||
+    areaAct === 'AREA NEUTRA / BACKLOG' ||
+    areaAct === 'AREA_NEUTRA' ||
+    areaRaw === 'AREA_NEUTRA' ||
+    estInt === 'PENDIENTE_INGENIERIA' ||
+    estRaw === 'PENDIENTE_INGENIERIA' ||
+    areaAct === 'COMERCIAL / VENTAS'
+  ) {
+    return true;
+  }
+
+  const hasPlantWork =
+    (Array.isArray(o.bitacoraTurnos) && o.bitacoraTurnos.length > 0) ||
+    (Array.isArray(o.bitacoraCalidad) && o.bitacoraCalidad.length > 0) ||
+    (Array.isArray(o.historial) && o.historial.length > 1);
+
+  if (!hasPlantWork) {
+    const pedKey = String(o.pedidoNum || '').replace(/^#/, '').trim().toUpperCase();
+    const alertDate = alertsMap && pedKey ? alertsMap.get(pedKey)?.fechaEntrega : null;
+    const candidateDate = o.fechaEntregaPrometida || alertDate;
+    if (candidateDate && isTargetBacklogDeliveryDate(candidateDate)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 /**
  * Sincroniza hacia el Área Neutra (`AREA_NEUTRA` / `PENDIENTE_INGENIERIA`) todos los pedidos
  * almacenados en las tablas de Supabase (`coordinacion_alertas`, `ribisoft_pedidos`, `produccion_pedidos`)

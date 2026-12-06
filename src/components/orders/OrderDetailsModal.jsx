@@ -128,6 +128,8 @@ const OrderDetailsModal = ({
                 <img
                   src="/cdi-logo.png"
                   alt="CDI Exhibiciones"
+                  width="400"
+                  height="332"
                   className="h-10 w-auto object-contain drop-shadow-sm shrink-0"
                 />
                 <div className="flex flex-col truncate">

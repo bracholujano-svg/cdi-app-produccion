@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { LayoutList, Trash2 } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import CDILogo from '../ui/CDILogo';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 
 export default function CoordViewModal({ deleteAlert }) {
     const { 
@@ -15,9 +16,9 @@ export default function CoordViewModal({ deleteAlert }) {
     const [coordSortOrder, setCoordSortOrder] = useState('desc');
 
     let filteredSortedAlerts = [...coordinationAlerts];
-    if (coordSearchPedido) {
-        filteredSortedAlerts = filteredSortedAlerts.filter(a => 
-            a.pedidoNum.toLowerCase().includes(coordSearchPedido.toLowerCase())
+    if (coordSearchPedido.trim()) {
+        filteredSortedAlerts = filteredSortedAlerts.filter(a =>
+            matchesFlexibleSearch(coordSearchPedido, [a.pedidoNum, a.cliente, a.nota])
         );
     }
     if (coordSearchFecha) {

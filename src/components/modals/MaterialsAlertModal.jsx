@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { AlertTriangle, AlertCircle, Search, MapPin, FileText, Package, CheckCircle2 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 
 const formatQty = (val) => {
     const num = Number(val);
@@ -81,16 +82,17 @@ export default function MaterialsAlertModal({
     }, [safeList]);
     
     const { faltantes, disponibles } = useMemo(() => {
-        const term = debouncedSearch.toLowerCase().trim();
-        const filtered = !term
+        const filtered = !debouncedSearch.trim()
             ? safeList
             : safeList.filter(m =>
-                firstNonEmpty(m.referencia, m.descripcion).toLowerCase().includes(term) ||
-                firstNonEmpty(m.idreferencia, m.id_referencia).toLowerCase().includes(term) ||
-                firstNonEmpty(m.numero_rq).toLowerCase().includes(term) ||
-                firstNonEmpty(m.codpt).toLowerCase().includes(term) ||
-                firstNonEmpty(m.producto).toLowerCase().includes(term) ||
-                firstNonEmpty(m.ubicacion).toLowerCase().includes(term)
+                matchesFlexibleSearch(debouncedSearch, [
+                    firstNonEmpty(m.referencia, m.descripcion),
+                    firstNonEmpty(m.idreferencia, m.id_referencia),
+                    firstNonEmpty(m.numero_rq),
+                    firstNonEmpty(m.codpt),
+                    firstNonEmpty(m.producto),
+                    firstNonEmpty(m.ubicacion)
+                ])
             );
 
         const falt = filtered

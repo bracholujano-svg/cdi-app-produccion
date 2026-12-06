@@ -14,16 +14,36 @@ self.addEventListener('message', (e) => {
           return;
         }
 
-        const lowerSearch = searchTerm.toLowerCase().trim();
-        const searchTerms = lowerSearch ? lowerSearch.split(/\s+/) : [];
-        
+        const normalize = (v) =>
+          String(v ?? '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        const normalizedQuery = normalize(searchTerm);
+        const searchTerms = normalizedQuery ? normalizedQuery.split(' ').filter(Boolean) : [];
+        if (searchTerms.length === 0) {
+          self.postMessage({ status: 'SUCCESS', data: data });
+          return;
+        }
+
         // Filtrado intensivo sobre arrays grandes (ej. Inventario o Catálogos)
         const results = data.filter(item => {
-            return searchTerms.every(term => 
-                (item.descripcion && item.descripcion.toLowerCase().includes(term)) || 
-                (item.id_referencia && item.id_referencia.toLowerCase().includes(term)) ||
-                (item.codigo_barras && String(item.codigo_barras).toLowerCase().includes(term))
-            );
+          const haystack = [
+            item.descripcion,
+            item.referencia,
+            item.id_referencia,
+            item.idreferencia,
+            item.codigo_barras,
+            item.grupo,
+            item.subgrupo
+          ]
+            .map(normalize)
+            .filter(Boolean)
+            .join(' ');
+          return searchTerms.every(term => haystack.includes(term));
         });
   
         // Enviar resultados procesados de vuelta al hilo principal de React

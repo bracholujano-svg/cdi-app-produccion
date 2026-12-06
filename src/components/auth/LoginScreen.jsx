@@ -28,6 +28,23 @@ const LoginScreen = () => {
   const [selectedArea, setSelectedArea] = useState(REGISTERABLE_AREAS[0] || '');
   // Mantiene los inputs en readOnly al montar para impedir autofill automático del navegador antes de interacción manual
   const [isInputUnlocked, setIsInputUnlocked] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+    return window.matchMedia('(min-width: 1024px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (event) => setIsDesktopViewport(event.matches);
+    setIsDesktopViewport(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
 
   // En Chrome/Edge/Safari/WebView usar type="text" + -webkit-text-security evita el popup "¿Guardar contraseña?"
   const supportsWebkitTextSecurity = useMemo(() => {
@@ -156,69 +173,77 @@ const LoginScreen = () => {
       className="min-h-screen w-full flex flex-col lg:flex-row bg-[#F4F5F7] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 relative overflow-hidden transition-colors duration-300"
       data-theme={appTheme}
     >
-      {/* Fondo sutil desenfocado en dispositivos móviles */}
-      <div className="lg:hidden absolute inset-0 z-0 overflow-hidden pointer-events-none">
-        <img
-          src="/login-bg.jpg"
-          alt=""
-          aria-hidden="true"
-          onError={(e) => {
-            e.currentTarget.style.display = 'none';
-          }}
-          className="w-full h-full object-cover opacity-20 dark:opacity-15 blur-md scale-105"
-        />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#1E293B]/30 via-[#F4F5F7]/85 to-[#F4F5F7] dark:from-[#0B1120]/70 dark:via-[#0B1120]/90 dark:to-[#0B1120]" />
-      </div>
+      {/* Fondo sutil desenfocado en dispositivos móviles (solo montado bajo 1024px para no duplicar descarga) */}
+      {!isDesktopViewport && (
+        <div className="lg:hidden absolute inset-0 z-0 overflow-hidden pointer-events-none">
+          <img
+            src="/login-bg.jpg"
+            alt=""
+            aria-hidden="true"
+            decoding="async"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+            }}
+            className="w-full h-full object-cover opacity-20 dark:opacity-15 blur-md scale-105"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#1E293B]/30 via-[#F4F5F7]/85 to-[#F4F5F7] dark:from-[#0B1120]/70 dark:via-[#0B1120]/90 dark:to-[#0B1120]" />
+        </div>
+      )}
 
       {/* PANEL IZQUIERDO (55% en Desktop): Composición fotográfica digitalizada /login-bg.jpg con marco pizarra */}
-      <div className="hidden lg:flex lg:w-[55%] relative overflow-hidden bg-[#1E293B] select-none items-center justify-center">
-        {/* Fondo ambiental desenfocado para llenar bordes sin recortar el escudo central de la composición 768x1024 */}
-        <img
-          src="/login-bg.jpg"
-          alt=""
-          aria-hidden="true"
-          onError={(e) => {
-            e.currentTarget.style.display = 'none';
-          }}
-          className="absolute inset-0 w-full h-full object-cover object-center blur-xl scale-110 opacity-45"
-        />
-        {/* Imagen principal completa y nítida */}
-        <img
-          src="/login-bg.jpg"
-          alt="CDI Exhibiciones — Tu espacio: de simple lugar a experiencia memorable"
-          onError={(e) => {
-            e.currentTarget.style.display = 'none';
-          }}
-          className="relative z-10 w-full h-full object-contain object-center max-h-screen"
-        />
-        {/* Superposición pizarra #1E293B sutil en los bordes para contraste elegante sin tapar el escudo inferior */}
-        <div
-          className="absolute inset-0 z-20 pointer-events-none"
-          style={{
-            background:
-              'radial-gradient(circle at center, transparent 62%, rgba(30,41,59,0.58) 100%), linear-gradient(180deg, rgba(15,23,42,0.35) 0%, transparent 18%, transparent 84%, rgba(15,23,42,0.55) 100%)'
-          }}
-        />
-        {/* Pie corporativo discreto en esquina inferior */}
-        <div className="absolute bottom-4 left-6 right-6 z-30 flex items-center justify-between text-xs text-white/90 pointer-events-none">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0F172A]/95 border border-[#D4AF37]/40">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37]" />
-            <span className="font-semibold tracking-wider uppercase text-[11px]">
-              CDI EXHIBICIONES · Sistema de Control Industrial
+      {isDesktopViewport && (
+        <div className="hidden lg:flex lg:w-[55%] relative overflow-hidden bg-[#1E293B] select-none items-center justify-center">
+          {/* Fondo ambiental desenfocado para llenar bordes sin recortar el escudo central de la composición 768x1024 */}
+          <img
+            src="/login-bg.jpg"
+            alt=""
+            aria-hidden="true"
+            decoding="async"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+            }}
+            className="absolute inset-0 w-full h-full object-cover object-center blur-xl scale-110 opacity-45"
+          />
+          {/* Imagen principal completa y nítida */}
+          <img
+            src="/login-bg.jpg"
+            alt="CDI Exhibiciones — Tu espacio: de simple lugar a experiencia memorable"
+            decoding="async"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+            }}
+            className="relative z-10 w-full h-full object-contain object-center max-h-screen"
+          />
+          {/* Superposición pizarra #1E293B sutil en los bordes para contraste elegante sin tapar el escudo inferior */}
+          <div
+            className="absolute inset-0 z-20 pointer-events-none"
+            style={{
+              background:
+                'radial-gradient(circle at center, transparent 62%, rgba(30,41,59,0.58) 100%), linear-gradient(180deg, rgba(15,23,42,0.35) 0%, transparent 18%, transparent 84%, rgba(15,23,42,0.55) 100%)'
+            }}
+          />
+          {/* Pie corporativo discreto en esquina inferior */}
+          <div className="absolute bottom-4 left-6 right-6 z-30 flex items-center justify-between text-xs text-white/90 pointer-events-none">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0F172A]/95 border border-[#D4AF37]/40">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37]" />
+              <span className="font-semibold tracking-wider uppercase text-[11px]">
+                CDI EXHIBICIONES · Sistema de Control Industrial
+              </span>
+            </div>
+            <span className="hidden xl:inline-block px-2.5 py-1 rounded-md bg-[#0F172A]/95 border border-white/10 font-mono tabular-nums text-[11px] text-[#D4AF37]">
+              @cdiexhibiciones.co
             </span>
           </div>
-          <span className="hidden xl:inline-block px-2.5 py-1 rounded-md bg-[#0F172A]/95 border border-white/10 font-mono tabular-nums text-[11px] text-[#D4AF37]">
-            @cdiexhibiciones.co
-          </span>
         </div>
-      </div>
+      )}
 
       {/* PANEL DERECHO (45% en Desktop): Tarjeta / Panel limpio con Escudo Dorado 3D */}
-      <div className="relative z-10 w-full lg:w-[45%] min-h-screen flex flex-col justify-center items-center p-4 sm:p-8 lg:p-12 bg-transparent lg:bg-[#FFFFFF] lg:dark:bg-[#0F172A] lg:border-l lg:border-[#E2E8F0] lg:dark:border-[#1E293B]">
+      <main className="relative z-10 w-full lg:w-[45%] min-h-screen flex flex-col justify-center items-center p-4 sm:p-8 lg:p-12 bg-transparent lg:bg-[#FFFFFF] lg:dark:bg-[#0F172A] lg:border-l lg:border-[#E2E8F0] lg:dark:border-[#1E293B]">
         {/* Botón de cambio de modo claro / oscuro */}
         <button
           type="button"
           onClick={handleToggleDark}
+          aria-label={isDarkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
           title={isDarkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
           className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 transition-colors shadow-xs cursor-pointer"
         >
@@ -232,13 +257,16 @@ const LoginScreen = () => {
               <img
                 src="/cdi-logo.png"
                 alt="CDI Exhibiciones"
+                width="400"
+                height="332"
+                fetchPriority="high"
                 className="h-28 sm:h-32 w-auto object-contain drop-shadow-lg mx-auto"
               />
             </div>
-            <h2 className="text-xl font-bold tracking-tight text-[#0F172A] dark:text-white">
+            <h1 className="text-xl font-bold tracking-tight text-[#0F172A] dark:text-white">
               CDI EXHIBICIONES
-            </h2>
-            <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400 flex items-center justify-center gap-1.5">
+            </h1>
+            <p className="mt-1 text-xs font-medium text-[#475569] dark:text-slate-300 flex items-center justify-center gap-1.5">
               <Lock size={13} className="text-[#B8860B] dark:text-[#D4AF37]" />
               {isRegistering
                 ? 'Registro de Personal Operativo y Supervisores'
@@ -272,10 +300,11 @@ const LoginScreen = () => {
 
             {isRegistering && (
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <label htmlFor="login-nombre" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Nombre Completo
                 </label>
                 <input
+                  id="login-nombre"
                   name="cdi_nombre_personal"
                   type="text"
                   value={fullName}
@@ -299,11 +328,12 @@ const LoginScreen = () => {
             )}
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label htmlFor="login-usuario" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Usuario Corporativo
               </label>
               <div className="flex bg-white dark:bg-slate-900/90 rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700 focus-within:border-[#2E435B] focus-within:ring-2 focus-within:ring-[#D4AF37]/30 transition-all">
                 <input
+                  id="login-usuario"
                   name="cdi_operador_acceso"
                   type="text"
                   inputMode="email"
@@ -333,14 +363,15 @@ const LoginScreen = () => {
 
             <div className="space-y-1.5">
               <div className="flex justify-between items-center">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <label htmlFor="login-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Clave de Acceso
                 </label>
-                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                <span className="text-[11px] font-medium text-[#475569] dark:text-slate-300 flex items-center gap-1">
                   <Info size={12} /> Mín. 6 caracteres
                 </span>
               </div>
               <input
+                id="login-password"
                 name="cdi_codigo_verificacion"
                 type={supportsWebkitTextSecurity ? 'text' : 'password'}
                 value={passwordInput}
@@ -368,10 +399,11 @@ const LoginScreen = () => {
 
             {isRegistering && (
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <label htmlFor="login-area" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Área Operativa Asignada
                 </label>
                 <select
+                  id="login-area"
                   name="cdi_area_operativa"
                   value={selectedArea}
                   onChange={(e) => setSelectedArea(e.target.value)}
@@ -409,7 +441,7 @@ const LoginScreen = () => {
                   setIsRegistering(!isRegistering);
                   setAuthError('');
                 }}
-                className="text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-white transition-colors cursor-pointer"
+                className="text-xs font-semibold text-[#475569] dark:text-slate-300 hover:text-[#1E293B] dark:hover:text-white transition-colors cursor-pointer"
               >
                 {isRegistering
                   ? '¿Ya tienes cuenta activa? Iniciar sesión'
@@ -418,12 +450,12 @@ const LoginScreen = () => {
             </div>
           </div>
 
-          <div className="mt-6 flex items-center justify-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500 select-none">
+          <div className="mt-6 flex items-center justify-center gap-1.5 text-[11px] text-[#475569] dark:text-slate-300 select-none">
             <ShieldCheck size={13} className="text-[#B8860B] dark:text-[#D4AF37]" />
             <span>Sesión protegida en memoria · Cero persistencia en equipo</span>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

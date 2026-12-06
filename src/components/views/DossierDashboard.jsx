@@ -9,6 +9,7 @@ import { useAppContext } from '../../context/AppContext';
 import { AREAS_PLANTA } from '../../utils/constants';
 import CDILogo from '../ui/CDILogo';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { matchesFlexibleSearch } from '../../utils/searchFilter';
 
 // Helper local 
 const msToTimeStrLocal = (ms) => {
@@ -160,12 +161,13 @@ export default function DossierDashboard() {
 
   // Filtrar pedidos según término de búsqueda con debounce
   const filteredPedidos = useMemo(() => {
-    if (!debouncedSearchTerm) return groupedOrders;
-    const st = debouncedSearchTerm.toLowerCase().trim();
-    return groupedOrders.filter(g => 
-      g.pedidoNum.toLowerCase().includes(st) || 
-      (g.cliente || "").toLowerCase().includes(st) ||
-      g.products.some(p => (p.codArticulo || "").toLowerCase().includes(st) || (p.nombre || "").toLowerCase().includes(st))
+    if (!debouncedSearchTerm.trim()) return groupedOrders;
+    return groupedOrders.filter(g =>
+      matchesFlexibleSearch(debouncedSearchTerm, [
+        g.pedidoNum,
+        g.cliente,
+        ...(g.products || []).flatMap(p => [p.codArticulo, p.nombre, p.areaActual, p.estadoInterno])
+      ])
     );
   }, [groupedOrders, debouncedSearchTerm]);
 

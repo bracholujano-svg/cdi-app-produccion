@@ -3,6 +3,12 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+    img, svg, video, canvas, audio, iframe, embed, object {
+        vertical-align: unset;
+    }
+}
+
 /* Sistema de Diseño Corporativo CDI Exhibiciones (SaaS Industrial Moderno) */
 :root {
     --color-base: #F4F5F7;

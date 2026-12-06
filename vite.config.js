@@ -65,18 +65,8 @@ export default defineConfig(({ mode }) => {
         navigateFallback: null,
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,ico,png,svg}'],
-        globIgnores: ['**/pwa-screenshot-*.png'],
-        navigateFallbackDenylist: [/^\/api\//],
-        runtimeCaching: [
-          {
-            urlPattern: /\/version\.json(\?.*)?$/i,
-            handler: 'NetworkOnly'
-          },
-          {
-            urlPattern: /^https:\/\/.*\.supabase\.co\/rest\/v1\/.*/i,
-            handler: 'NetworkOnly'
-          }
-        ]
+        globIgnores: ['**/pwa-screenshot-*.png', '**/version.json'],
+        navigateFallbackDenylist: [/^\/api\//, /\/version\.json/i, /supabase\.co/i]
       },
       manifest: {
         id: '/',
@@ -129,7 +119,29 @@ export default defineConfig(({ mode }) => {
     })
   ],
   build: {
-    chunkSizeWarningLimit: 3000
+    chunkSizeWarningLimit: 3000,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('@supabase/')) return 'vendor-supabase';
+          if (id.includes('jspdf') || id.includes('html2canvas')) return 'vendor-pdf';
+          if (id.includes('xlsx')) return 'vendor-xlsx';
+          if (id.includes('html5-qrcode')) return 'vendor-qr';
+          if (id.includes('lucide-react')) return 'vendor-icons';
+          if (
+            id.includes('/react/') ||
+            id.includes('\\react\\') ||
+            id.includes('/react-dom/') ||
+            id.includes('\\react-dom\\') ||
+            id.includes('/scheduler/') ||
+            id.includes('\\scheduler\\')
+          ) {
+            return 'vendor-react';
+          }
+        }
+      }
+    }
   }
   }
 })
