@@ -29,7 +29,7 @@ import { supabase } from '../supabaseClient';
 import EtpCopilotForm from './forms/EtpCopilotForm';
 import OperarioPasoDos from './forms/OperarioPasoDos';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
-import { matchesFlexibleSearch } from '../utils/searchFilter';
+import { matchesFlexibleSearch, normalizeSearchText } from '../utils/searchFilter';
 import {
   esInsumoPinturaOPasta,
   buildPpgOptionsFromInventory,
@@ -577,7 +577,8 @@ export default function SCEntonacion({
 
   // Coincidencias flexibles en tiempo real (catálogo + inventario PPG) al escribir en el buscador
   const sugerenciasBusqueda = useMemo(() => {
-    const term = normalizeSearchText(codigoObjetivo);
+    const safeGoal = String(codigoObjetivo ?? '');
+    const term = normalizeSearchText(safeGoal);
     if (!term || term.length < 1) return [];
 
     const matches = [];
@@ -586,17 +587,18 @@ export default function SCEntonacion({
     // 1. Coincidencias en colores ya cargados del catálogo
     if (Array.isArray(catalogColors) && catalogColors.length > 0) {
       for (const c of catalogColors) {
+        if (!c || typeof c !== 'object') continue;
         const proc = c.procedimiento_preparacion || {};
         if (
-          matchesFlexibleSearch(codigoObjetivo, [
-            c.codigo_objetivo,
-            c.sistema_color,
-            proc.cliente,
-            proc.nombre_color,
-            proc.codigo_color
+          matchesFlexibleSearch(safeGoal, [
+            c.codigo_objetivo ?? '',
+            c.sistema_color ?? '',
+            proc.cliente ?? '',
+            proc.nombre_color ?? '',
+            proc.codigo_color ?? ''
           ])
         ) {
-          const key = `cat_${c.id}`;
+          const key = `cat_${c.id ?? c.codigo_objetivo ?? ''}`;
           if (!seen.has(key)) {
             seen.add(key);
             matches.push({
@@ -612,13 +614,18 @@ export default function SCEntonacion({
     }
 
     // 2. Coincidencias priorizadas en inventario PPG/almacén (desde 2 caracteres o código numérico)
-    if (term.length >= 2 || /^\d+$/.test(term)) {
-      const invMatches = filterAndRankPpgOptions(ppgOptions, codigoObjetivo, 10);
+    if ((term.length >= 2 || /^\d+$/.test(term)) && Array.isArray(ppgOptions) && ppgOptions.length > 0) {
+      const invMatches = filterAndRankPpgOptions(ppgOptions, safeGoal, 10);
       for (const item of invMatches) {
-        const key = `inv_${item.codigo}_${item.descripcion}`;
+        if (!item) continue;
+        const key = `inv_${item.codigo ?? ''}_${item.descripcion ?? ''}`;
         if (!seen.has(key)) {
           seen.add(key);
-          matches.push({ source: 'almacen', codigo: item.codigo, descripcion: item.descripcion });
+          matches.push({
+            source: 'almacen',
+            codigo: item.codigo ?? '',
+            descripcion: item.descripcion ?? ''
+          });
           if (matches.length >= 10) break;
         }
       }
