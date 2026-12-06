@@ -29,7 +29,16 @@ import { supabase } from '../supabaseClient';
 import EtpCopilotForm from './forms/EtpCopilotForm';
 import OperarioPasoDos from './forms/OperarioPasoDos';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
-import { matchesFlexibleSearch, normalizeSearchText } from '../utils/searchFilter';
+import { matchesFlexibleSearch } from '../utils/searchFilter';
+import {
+  esInsumoPinturaOPasta,
+  buildPpgOptionsFromInventory,
+  filterAndRankPpgOptions,
+  matchesColorInventoryQuery,
+  loadCompleteColorInventory,
+  queryColorInventoryLive,
+  mergeInventoryLists
+} from '../utils/colorInventoryHelper';
 import { verifySupervisorCredentials, formatSafeErrorMessage, validateSafeText } from '../utils/security';
 import {
   sanitizePostgrestSearchTerm,
@@ -86,67 +95,7 @@ const normalizeLightCatalogRow = (row) => {
   };
 };
 
-const esInsumoExcluidoCarpinteriaOFerreteria = (combined) =>
-  /\b(MADECOR|MDF|TRIPLEX|TABLEX|AGLOMERADO|MELAMINA|TAPACANTO|FORMICA|FÓRMICA|CORIAN|BISAGRA|TORNILLO|RIEL|PERNO|TUERCA|HERRAJE|CERRADURA|MANIJA|BROCA|DISCO DE CORTE|COLD ROLLED|PLATINA|VARILLA|SOLDADURA|VIDRIO)\b/.test(
-    combined
-  );
-
-/**
- * Valida si un ítem del inventario pertenece a la línea de
- * pinturas, pastas, tintas, bases, tonos o recubrimientos, excluyendo carpintería, maderas o ferretería general.
- */
-export const esInsumoPinturaOPasta = (item) => {
-  if (!item) return false;
-
-  const codigo = String(
-    item.id_referencia ||
-      item.idreferencia ||
-      item.codigo ||
-      item['Id Referencia'] ||
-      ''
-  ).toUpperCase().trim();
-
-  const descripcion = String(
-    item.descripcion ||
-      item.referencia ||
-      item['Descripcion'] ||
-      item['Referencia'] ||
-      item.nombre ||
-      ''
-  ).toUpperCase().trim();
-
-  const categoria = String(
-    item.grupo ||
-      item.subgrupo ||
-      item.linea ||
-      item.categoria ||
-      item['Grupo'] ||
-      item['Subgrupo'] ||
-      item['Linea'] ||
-      ''
-  ).toUpperCase().trim();
-
-  const combined = `${codigo} ${descripcion} ${categoria}`;
-
-  // 1. Exclusión obligatoria: artículos de madera, tableros, ferretería o metalmecánica general
-  if (esInsumoExcluidoCarpinteriaOFerreteria(combined)) {
-    return false;
-  }
-
-  // 2. Inclusión por códigos característicos de pinturas, bases y pastas PPG / poliuretano / tintas
-  if (
-    /^(POL|ECO|PINT|TINT|COL|BASE|CAT|PPU|PXP|BAR|LAC|ESM|DIS|THI|FON|SEL|PRL|D[789]\d|T\d{2}|P\d{2})[-_ ]?/i.test(codigo) ||
-    /\b(840|915|880)\b/.test(combined)
-  ) {
-    return true;
-  }
-
-  // 3. Inclusión amplia por familias de pintura, solventes, marcas y nombres de pigmentos/colores
-  const patronPintura =
-    /\b(PINTURA|PINTURAS|PASTA|PASTAS|TINTA|TINTAS|TINTE|TINTES|BASE|BASES|POLIURETANO|POL|ESMALTE|ESMALTES|LACA|LACAS|BARNIZ|BARNICES|SELLADOR|SELLADORES|CATALIZADOR|CATALIZADORES|ENDURECEDOR|THINNER|DISOLVENTE|SOLVENTE|AJUSTADOR|RETARDADOR|FONDO|PRIMER|IMPRIMANTE|APAREJO|ACRILICO|ACRÍLICO|MASILLA|ENTONADOR|ENTONADORES|ENTONAR|PIGMENTO|PIGMENTOS|RECUBRIMIENTO|RECUBRIMIENTOS|PPG|DELTRON|SELEMIX|ENVIROBASE|VALRESA|PINTUCO|SHERWIN|MILESI|ILVA|RENNER|SAPOLIN|COLORANTE|COLORANTES|EPOXICO|EPÓXICO|ELECTROSTATICA|ELECTROSTÁTICA|MATEANTE|RESINA|AMARILLO|ROJO|AZUL|VERDE|BLANCO|NEGRO|NARANJA|VIOLETA|MAGENTA|CIAN|OCRE|OXIDO|ÓXIDO|SIENA|UMBRA|PERLA|PERLADO|ALUMINIO|METALIZADO|DORADO|PLATA|BRONCE|COBRE|GRIS|BEIGE|MARFIL|CAFE|CAFÉ|MARRON|MARRÓN|CAOBA|NOGAL|WENGUE|TRANSPARENTE)\b/;
-
-  return patronPintura.test(combined);
-};
+export { esInsumoPinturaOPasta };
 
 export default function SCEntonacion({
   inventario,
@@ -503,84 +452,70 @@ export default function SCEntonacion({
     };
   }, [scannedQrTarget]);
 
-  // Catálogo completo de inventario del almacén en memoria (con respaldo localforage y Supabase)
+  // Catálogo completo de inventario del almacén en memoria (con carga completa paginada y búsqueda en vivo)
   const [catalogoInventario, setCatalogoInventario] = useState(() =>
     Array.isArray(inventario) && inventario.length > 0 ? inventario : []
   );
+  const [ppgSearchInput, setPpgSearchInput] = useState('');
+  const debouncedPpgSearch = useDebouncedValue(ppgSearchInput, 220);
+  const debouncedCodigoBusqueda = useDebouncedValue(codigoObjetivo, 220);
 
   useEffect(() => {
-    if (Array.isArray(inventario) && inventario.length > 0) {
-      setCatalogoInventario(inventario);
-      return;
-    }
-
     let isMounted = true;
-    const cargarRespaldoInventario = async () => {
-      try {
-        const cached = await localforage.getItem('cdi_mrp_processed_cache_v3');
-        if (
-          isMounted &&
-          cached?.inventario &&
-          Array.isArray(cached.inventario) &&
-          cached.inventario.length > 0
-        ) {
-          setCatalogoInventario(cached.inventario);
-          return;
-        }
 
-        const rawCached = await localforage.getItem('cdi_mrp_raw_inv_v1');
-        if (isMounted && Array.isArray(rawCached) && rawCached.length > 0) {
-          setCatalogoInventario(rawCached);
-          return;
+    const cargarInventarioColorCompleto = async () => {
+      try {
+        const [cachedProcessed, rawCached] = await Promise.all([
+          localforage.getItem('cdi_mrp_processed_cache_v3').catch(() => null),
+          localforage.getItem('cdi_mrp_raw_inv_v1').catch(() => null)
+        ]);
+
+        const seedList = mergeInventoryLists(
+          Array.isArray(inventario) ? inventario : [],
+          Array.isArray(cachedProcessed?.inventario) ? cachedProcessed.inventario : [],
+          Array.isArray(rawCached) ? rawCached : []
+        );
+
+        if (isMounted && seedList.length > 0) {
+          setCatalogoInventario((prev) => mergeInventoryLists(prev, seedList));
         }
 
         if (!supervisorProfile) return;
 
-        const { data, error } = await supabase.from('inventario').select('*').limit(3000);
-        if (isMounted && !error && Array.isArray(data) && data.length > 0) {
-          const mapped = data.map((item) => ({
-            id_referencia:
-              item.id_referencia ||
-              item.idreferencia ||
-              item['Id Referencia'] ||
-              item.codigo ||
-              '',
-            idreferencia:
-              item.idreferencia ||
-              item.id_referencia ||
-              item['Id Referencia'] ||
-              item.codigo ||
-              '',
-            descripcion:
-              item.descripcion ||
-              item.referencia ||
-              item['Descripcion'] ||
-              item['Referencia'] ||
-              '',
-            referencia:
-              item.referencia ||
-              item.descripcion ||
-              item['Referencia'] ||
-              item['Descripcion'] ||
-              '',
-            grupo: item.grupo || item['Grupo'] || '',
-            subgrupo: item.subgrupo || item['Subgrupo'] || '',
-            linea: item.linea || item['Linea'] || ''
-          }));
-          setCatalogoInventario(mapped);
+        // Cargar inventario completo paginado (supera el tope de 6,000 filas del MRP inicial)
+        const fullList = await loadCompleteColorInventory(supabase, seedList);
+        if (isMounted && Array.isArray(fullList) && fullList.length > 0) {
+          setCatalogoInventario((prev) => mergeInventoryLists(prev, fullList));
         }
       } catch (err) {
-        console.warn('Error cargando respaldo de inventario en SC Color:', err);
+        console.warn('Error cargando inventario completo en SC Color:', err);
       }
     };
 
-    cargarRespaldoInventario();
+    cargarInventarioColorCompleto();
     return () => {
       isMounted = false;
     };
   }, [inventario, supervisorProfile]);
 
-  // Opciones de inventario de almacén filtradas para pinturas, pastas, tintas y bases
+  // Refuerzo en vivo contra Supabase cuando el usuario escribe un término de 2+ caracteres
+  useEffect(() => {
+    const liveTerm = String(debouncedPpgSearch || debouncedCodigoBusqueda || '').trim();
+    if (!supervisorProfile || liveTerm.length < 2) return undefined;
+
+    let active = true;
+    queryColorInventoryLive(supabase, liveTerm).then((rows) => {
+      if (active && Array.isArray(rows) && rows.length > 0) {
+        setCatalogoInventario((prev) => mergeInventoryLists(prev, rows));
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [debouncedPpgSearch, debouncedCodigoBusqueda, supervisorProfile]);
+
+  // Opciones normalizadas del almacén para colorimetría (sin barras, láminas ni dimensiones)
   const ppgOptions = useMemo(() => {
     const list =
       Array.isArray(catalogoInventario) && catalogoInventario.length > 0
@@ -588,51 +523,14 @@ export default function SCEntonacion({
         : Array.isArray(inventario)
         ? inventario
         : [];
-
-    const filtrados = list.filter((item) => esInsumoPinturaOPasta(item));
-    const fuenteOpciones =
-      filtrados.length > 0
-        ? filtrados
-        : list.filter((item) => {
-            const combined = `${item?.id_referencia || item?.codigo || ''} ${item?.descripcion || item?.referencia || ''} ${item?.grupo || ''} ${item?.subgrupo || ''}`.toUpperCase();
-            return !esInsumoExcluidoCarpinteriaOFerreteria(combined);
-          });
-
-    return fuenteOpciones
-      .map((item) => {
-        const codigo = String(
-          item.id_referencia ||
-            item.idreferencia ||
-            item.codigo ||
-            item['Id Referencia'] ||
-            ''
-        ).trim();
-        const descripcion = String(
-          item.descripcion ||
-            item.referencia ||
-            item['Descripcion'] ||
-            item['Referencia'] ||
-            ''
-        ).trim();
-
-        if (!codigo && !descripcion) return null;
-
-        const label =
-          codigo && descripcion && !descripcion.toUpperCase().includes(codigo.toUpperCase())
-            ? `${codigo} - ${descripcion}`
-            : descripcion || codigo;
-
-        return {
-          value: codigo || descripcion,
-          label: label,
-          codigo: codigo,
-          descripcion: descripcion || codigo,
-          grupo: item.grupo || item['Grupo'] || '',
-          subgrupo: item.subgrupo || item['Subgrupo'] || ''
-        };
-      })
-      .filter(Boolean);
+    return buildPpgOptionsFromInventory(list);
   }, [catalogoInventario, inventario]);
+
+  // Opciones priorizadas dinámicamente según lo que escribe el formulador (840, 880, 900, amarillo brillante, etc.)
+  const rankedPpgOptions = useMemo(
+    () => filterAndRankPpgOptions(ppgOptions, ppgSearchInput, 300),
+    [ppgOptions, ppgSearchInput]
+  );
 
   // Manejar Escáner
   useEffect(() => {
@@ -713,52 +611,20 @@ export default function SCEntonacion({
       }
     }
 
-    // 2. Coincidencias en inventario PPG/almacén (desde 2 caracteres o código numérico)
+    // 2. Coincidencias priorizadas en inventario PPG/almacén (desde 2 caracteres o código numérico)
     if (term.length >= 2 || /^\d+$/.test(term)) {
-      const list =
-        Array.isArray(catalogoInventario) && catalogoInventario.length > 0
-          ? catalogoInventario
-          : Array.isArray(inventario)
-          ? inventario
-          : [];
-
-      for (const item of list) {
-        if (!esInsumoPinturaOPasta(item)) continue;
-
-        const cod = String(
-          item.id_referencia ||
-            item.idreferencia ||
-            item.codigo ||
-            item['Id Referencia'] ||
-            ''
-        ).trim();
-        const desc = String(
-          item.descripcion ||
-            item.referencia ||
-            item['Descripcion'] ||
-            item['Referencia'] ||
-            ''
-        ).trim();
-
-        if (
-          matchesFlexibleSearch(codigoObjetivo, [
-            cod,
-            desc,
-            item.grupo || item['Grupo'],
-            item.subgrupo || item['Subgrupo']
-          ])
-        ) {
-          const key = `inv_${cod}_${desc}`;
-          if (!seen.has(key)) {
-            seen.add(key);
-            matches.push({ source: 'almacen', codigo: cod, descripcion: desc });
-            if (matches.length >= 10) break;
-          }
+      const invMatches = filterAndRankPpgOptions(ppgOptions, codigoObjetivo, 10);
+      for (const item of invMatches) {
+        const key = `inv_${item.codigo}_${item.descripcion}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          matches.push({ source: 'almacen', codigo: item.codigo, descripcion: item.descripcion });
+          if (matches.length >= 10) break;
         }
       }
     }
     return matches;
-  }, [codigoObjetivo, catalogColors, catalogoInventario, inventario]);
+  }, [codigoObjetivo, catalogColors, ppgOptions]);
 
   // Cerrar sugerencias al hacer clic fuera del input
   useEffect(() => {
@@ -2181,8 +2047,9 @@ export default function SCEntonacion({
                 <div className="flex-1">
                   <CreatableSelect
                     isClearable
-                    options={ppgOptions}
+                    options={rankedPpgOptions}
                     value={selectedPPG}
+                    onInputChange={(val) => setPpgSearchInput(val || '')}
                     onChange={(val) => {
                       if (!val) {
                         setSelectedPPG(null);
@@ -2206,7 +2073,7 @@ export default function SCEntonacion({
                       };
                       setSelectedPPG(newOption);
                     }}
-                    placeholder="Escribe (ej. 840, ECO-840, Blanco) o busca en inventario..."
+                    placeholder="Escribe (ej. 840, 880, 900, Amarillo Brillante) o busca en inventario..."
                     className="text-base font-bold shadow-sm"
                     menuPosition="fixed"
                     menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
@@ -2214,14 +2081,7 @@ export default function SCEntonacion({
                     blurInputOnSelect={true}
                     filterOption={(candidate, rawInput) => {
                       if (!rawInput) return true;
-                      return matchesFlexibleSearch(rawInput, [
-                        candidate.value,
-                        candidate.label,
-                        candidate.data?.codigo,
-                        candidate.data?.descripcion,
-                        candidate.data?.grupo,
-                        candidate.data?.subgrupo
-                      ]);
+                      return matchesColorInventoryQuery(rawInput, candidate.data || candidate);
                     }}
                     isValidNewOption={(inputValue, selectValue, selectOptions) => {
                       if (!inputValue || !inputValue.trim()) return false;

@@ -42,7 +42,13 @@ import {
 import { supabase } from '../../supabaseClient';
 import { verifySupervisorCredentials } from '../../utils/security';
 import { validatePlantSubmissionText, sanitizeColorEtpPayload } from '../../utils/inputSecurity';
-import { matchesFlexibleSearch } from '../../utils/searchFilter';
+import {
+  buildPpgOptionsFromInventory,
+  filterAndRankPpgOptions,
+  loadCompleteColorInventory,
+  queryColorInventoryLive,
+  mergeInventoryLists
+} from '../../utils/colorInventoryHelper';
 import {
   ColorQRCodeSVG,
   buildColorQRPayload,
@@ -146,36 +152,60 @@ export default function EtpCopilotForm({
     let active = true;
     (async () => {
       try {
-        const processed = await localforage.getItem('cdi_mrp_processed_cache_v3');
-        const list =
-          Array.isArray(processed?.inventario) && processed.inventario.length > 0
-            ? processed.inventario
-            : await localforage.getItem('cdi_mrp_raw_inv_v1');
-        if (active && Array.isArray(list)) {
-          setAlmacenPastas(list);
+        const [processed, rawCached] = await Promise.all([
+          localforage.getItem('cdi_mrp_processed_cache_v3').catch(() => null),
+          localforage.getItem('cdi_mrp_raw_inv_v1').catch(() => null)
+        ]);
+        const seedList = mergeInventoryLists(
+          Array.isArray(processed?.inventario) ? processed.inventario : [],
+          Array.isArray(rawCached) ? rawCached : []
+        );
+        if (active && seedList.length > 0) {
+          setAlmacenPastas(seedList);
+        }
+        if (supervisorProfile) {
+          const fullList = await loadCompleteColorInventory(supabase, seedList);
+          if (active && Array.isArray(fullList) && fullList.length > 0) {
+            setAlmacenPastas((prev) => mergeInventoryLists(prev, fullList));
+          }
         }
       } catch (_) {}
     })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [supervisorProfile]);
+
+  useEffect(() => {
+    const query = `${newPastaCode} ${newPastaName}`.trim();
+    if (!supervisorProfile || query.length < 2) return undefined;
+    let active = true;
+    const timer = setTimeout(() => {
+      queryColorInventoryLive(supabase, query).then((rows) => {
+        if (active && Array.isArray(rows) && rows.length > 0) {
+          setAlmacenPastas((prev) => mergeInventoryLists(prev, rows));
+        }
+      });
+    }, 220);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [newPastaCode, newPastaName, supervisorProfile]);
+
+  const almacenPastaOptions = useMemo(
+    () => buildPpgOptionsFromInventory(almacenPastas),
+    [almacenPastas]
+  );
 
   const pastaSuggestions = useMemo(() => {
     const query = `${newPastaCode} ${newPastaName}`.trim();
-    if (!query || !Array.isArray(almacenPastas) || almacenPastas.length === 0) return [];
-    const out = [];
-    for (const item of almacenPastas) {
-      const cod = String(item?.id_referencia || item?.idreferencia || item?.codigo || item?.['Id Referencia'] || '').trim();
-      const desc = String(item?.descripcion || item?.referencia || item?.['Descripcion'] || item?.['Referencia'] || '').trim();
-      if (!cod && !desc) continue;
-      if (matchesFlexibleSearch(query, [cod, desc, item?.grupo, item?.subgrupo])) {
-        out.push({ codigo: cod, nombre: desc });
-        if (out.length >= 6) break;
-      }
-    }
-    return out;
-  }, [newPastaCode, newPastaName, almacenPastas]);
+    if (!query || almacenPastaOptions.length === 0) return [];
+    return filterAndRankPpgOptions(almacenPastaOptions, query, 8).map((opt) => ({
+      codigo: opt.codigo || '',
+      nombre: opt.descripcion || opt.codigo || ''
+    }));
+  }, [newPastaCode, newPastaName, almacenPastaOptions]);
 
   useEffect(() => {
     let unmounted = false;
