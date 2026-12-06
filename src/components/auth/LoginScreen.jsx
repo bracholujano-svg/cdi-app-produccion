@@ -257,8 +257,8 @@ const LoginScreen = () => {
               <img
                 src="/cdi-logo.png"
                 alt="CDI Exhibiciones"
-                width="400"
-                height="332"
+                width="256"
+                height="212"
                 fetchPriority="high"
                 className="h-28 sm:h-32 w-auto object-contain drop-shadow-lg mx-auto"
               />

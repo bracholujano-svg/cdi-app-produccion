@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;700;800&family=Space+Grotesk:wght@600;700;800&display=swap');
+/* Fuente Google Fonts (Outfit / Space Grotesk) precargada de forma no bloqueante desde index.html */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

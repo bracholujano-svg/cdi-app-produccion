@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import CreatableSelect from 'react-select/creatable';
 import localforage from 'localforage';
-import { Html5QrcodeScanner } from 'html5-qrcode';
 import {
   Search,
   Plus,
@@ -532,44 +531,53 @@ export default function SCEntonacion({
     [ppgOptions, ppgSearchInput]
   );
 
-  // Manejar Escáner
+  // Manejar Escáner (cargado bajo demanda únicamente al abrir cámara)
   useEffect(() => {
-    if (isScannerOpen) {
-      const scanner = new Html5QrcodeScanner(
-        'reader',
-        { fps: 10, qrbox: { width: 250, height: 250 } },
-        false
-      );
-      scannerRef.current = scanner;
+    if (!isScannerOpen) return undefined;
+    let cancelled = false;
 
-      scanner.render(
-        (decodedText) => {
-          const found = ppgOptions.find(
-            (opt) => opt.value === decodedText || decodedText.includes(opt.value)
-          );
-          if (found) {
-            setSelectedPPG(found);
-            setIsScannerOpen(false);
-            scanner.clear();
-          } else {
-            setSelectedPPG({
-              value: decodedText,
-              label: decodedText,
-              descripcion: decodedText
-            });
-            setIsScannerOpen(false);
-            scanner.clear();
-          }
-        },
-        () => {}
-      );
+    import('html5-qrcode')
+      .then(({ Html5QrcodeScanner }) => {
+        if (cancelled) return;
+        const scanner = new Html5QrcodeScanner(
+          'reader',
+          { fps: 10, qrbox: { width: 250, height: 250 } },
+          false
+        );
+        scannerRef.current = scanner;
 
-      return () => {
-        if (scannerRef.current) {
-          scannerRef.current.clear().catch((e) => console.error(e));
-        }
-      };
-    }
+        scanner.render(
+          (decodedText) => {
+            const found = ppgOptions.find(
+              (opt) => opt.value === decodedText || decodedText.includes(opt.value)
+            );
+            if (found) {
+              setSelectedPPG(found);
+              setIsScannerOpen(false);
+              scanner.clear().catch(() => {});
+            } else {
+              setSelectedPPG({
+                value: decodedText,
+                label: decodedText,
+                descripcion: decodedText
+              });
+              setIsScannerOpen(false);
+              scanner.clear().catch(() => {});
+            }
+          },
+          () => {}
+        );
+      })
+      .catch((err) => {
+        console.error('Error cargando escáner QR:', err);
+      });
+
+    return () => {
+      cancelled = true;
+      if (scannerRef.current) {
+        scannerRef.current.clear().catch((e) => console.error(e));
+      }
+    };
   }, [isScannerOpen, ppgOptions]);
 
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
@@ -1455,8 +1463,8 @@ export default function SCEntonacion({
               <img
                 src="/cdi-logo.png"
                 alt="CDI Exhibiciones"
-                width="400"
-                height="332"
+                width="256"
+                height="212"
                 className="h-9 w-auto object-contain drop-shadow-sm shrink-0"
               />
               <div className="min-w-0">
@@ -1949,8 +1957,8 @@ export default function SCEntonacion({
             <img
               src="/cdi-logo.png"
               alt="CDI Exhibiciones"
-              width="400"
-              height="332"
+              width="256"
+              height="212"
               className="h-11 w-auto object-contain drop-shadow-sm shrink-0 hidden sm:block"
             />
             <div>
@@ -2387,8 +2395,8 @@ export default function SCEntonacion({
               <img
                 src="/cdi-logo.png"
                 alt="CDI Exhibiciones"
-                width="400"
-                height="332"
+                width="256"
+                height="212"
                 className="h-9 w-auto object-contain drop-shadow-sm shrink-0"
               />
               <div className="min-w-0">
@@ -2806,8 +2814,8 @@ export default function SCEntonacion({
             <img
               src="/cdi-logo.png"
               alt="CDI Exhibiciones"
-              width="400"
-              height="332"
+              width="256"
+              height="212"
               className="h-10 w-auto object-contain drop-shadow-sm shrink-0 hidden sm:block"
             />
 
@@ -3221,8 +3229,8 @@ export default function SCEntonacion({
                   <img
                     src="/cdi-logo.png"
                     alt="CDI Exhibiciones"
-                    width="400"
-                    height="332"
+                    width="256"
+                    height="212"
                     className="h-9 w-auto object-contain drop-shadow-sm hidden sm:block"
                   />
                 </div>
@@ -3332,8 +3340,8 @@ export default function SCEntonacion({
           <img
             src="/cdi-logo.png"
             alt="CDI Exhibiciones"
-            width="400"
-            height="332"
+            width="256"
+            height="212"
             className="h-11 w-auto object-contain drop-shadow-sm shrink-0 hidden sm:block"
           />
           <div>
@@ -3567,8 +3575,8 @@ export default function SCEntonacion({
                   <img
                     src="/cdi-logo.png"
                     alt="CDI Exhibiciones"
-                    width="400"
-                    height="332"
+                    width="256"
+                    height="212"
                     className="h-9 w-auto object-contain drop-shadow-sm shrink-0"
                   />
                   <h2 className="text-base sm:text-lg font-bold uppercase tracking-tight flex items-center gap-2 tabular-nums">

@@ -234,8 +234,8 @@ const ReceptionModal = ({ processReception, processBulkReception }) => {
                             <img
                                 src="/cdi-logo.png"
                                 alt="CDI Exhibiciones"
-                                width="400"
-                                height="332"
+                                width="256"
+                                height="212"
                                 className="h-10 w-auto object-contain drop-shadow-sm shrink-0"
                             />
                             <div>

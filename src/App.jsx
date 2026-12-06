@@ -24,23 +24,21 @@ import { executeTransfer, executeReception, executeDispatch } from './services/O
 import { shareToWhatsApp } from './services/NotificationService';
 import { executeExcelSearch, fillFormWithResult as fillFormWithResultWrapper } from './services/ExternalSearchService';
 
-import FilterControls from './components/ui/FilterControls';
-import OrderGrid from './components/lists/OrderGrid';
-import { parseCdiQRCodePayload, buildProductBlueprintQrPayload, findProductByBlueprintQr } from './utils/colorQrHelper';
+import { parseCdiQRCodePayload, buildProductBlueprintQrPayload, findProductByBlueprintQr } from './utils/qrPayloadParser';
 
 import { useAppStore } from './store/useAppStore';
 
-import OrderCard from './components/orders/OrderCard';
-import Header from './components/layout/Header';
-import Sidebar from './components/layout/Sidebar';
-import IndicatorsDrawer from './components/layout/IndicatorsDrawer';
 import LoginScreen from './components/auth/LoginScreen';
 import {
   isOrderInNeutralBacklog,
   syncNov2026And2027OrdersToNeutralArea
 } from './services/neutralBacklogSyncService';
 
-// Vistas secundarias y modales pesados cargados bajo demanda (Code Splitting)
+// Vistas principales y secundarias cargadas bajo demanda tras iniciar sesión (Code Splitting)
+const FilterControls = lazy(() => import('./components/ui/FilterControls'));
+const OrderGrid = lazy(() => import('./components/lists/OrderGrid'));
+const Header = lazy(() => import('./components/layout/Header'));
+const Sidebar = lazy(() => import('./components/layout/Sidebar'));
 const EtpSupervisorDashboard = lazy(() => import('./components/views/EtpSupervisorDashboard'));
 const NeutralAreaBacklogView = lazy(() => import('./components/views/NeutralAreaBacklogView'));
 const DispatchHistoryTable = lazy(() => import('./components/views/DispatchHistoryTable'));
@@ -1205,21 +1203,17 @@ const {
   return (
     <div className="min-h-screen font-sans pb-20 transition-colors duration-300 theme-bg-main" data-theme={appTheme}>
       
-      <div className="sticky top-0 z-40 bg-[var(--color-base)] shadow-sm border-b theme-border">
-        <Header />
-        <FilterControls uniqueClients={uniqueClients} />
-      </div>
-      <Sidebar />
+      <Suspense fallback={LazyInlineFallback}>
+        <div className="sticky top-0 z-40 bg-[var(--color-base)] shadow-sm border-b theme-border">
+          <Header />
+          <FilterControls uniqueClients={uniqueClients} />
+        </div>
+        <Sidebar />
 
-      
-
-      <main id="main-content" className="w-full">
-        {viewFilter === 'AREA_NEUTRA' ? (
-          <Suspense fallback={LazyInlineFallback}>
+        <main id="main-content" className="w-full">
+          {viewFilter === 'AREA_NEUTRA' ? (
             <NeutralAreaBacklogView />
-          </Suspense>
-        ) : viewFilter === 'DESPACHADOS' ? (
-          <Suspense fallback={LazyInlineFallback}>
+          ) : viewFilter === 'DESPACHADOS' ? (
             <DispatchHistoryTable 
               filteredOrders={filteredOrders}
               groupedArray={groupedArray}
@@ -1236,24 +1230,24 @@ const {
               inventoryReservations={inventoryReservations}
               onOpenMaterialsAlert={handleOpenMaterialsAlert}
             />
-          </Suspense>
-        ) : (
-          <OrderGrid 
-            gridColsClass={gridColsClass} 
-            paginatedGroups={paginatedGroups} 
-            groupedArray={groupedArray} 
-            totalPages={totalPages} 
-            currentPage={currentPage} 
-            setCurrentPage={setCurrentPage}
-            ordersByPedidoMap={ordersByPedidoMap}
-            viewFilter={viewFilter}
-            areaFilter={areaFilter}
-            inventoryReservations={inventoryReservations}
-            onOpenGroup={handleSelectGroup}
-            onOpenMaterialsAlert={handleOpenMaterialsAlert}
-          />
-        )}
-      </main>
+          ) : (
+            <OrderGrid 
+              gridColsClass={gridColsClass} 
+              paginatedGroups={paginatedGroups} 
+              groupedArray={groupedArray} 
+              totalPages={totalPages} 
+              currentPage={currentPage} 
+              setCurrentPage={setCurrentPage}
+              ordersByPedidoMap={ordersByPedidoMap}
+              viewFilter={viewFilter}
+              areaFilter={areaFilter}
+              inventoryReservations={inventoryReservations}
+              onOpenGroup={handleSelectGroup}
+              onOpenMaterialsAlert={handleOpenMaterialsAlert}
+            />
+          )}
+        </main>
+      </Suspense>
 
       <Suspense fallback={LazyFallbackOverlay}>
         {Boolean(activeGroupObj) && (

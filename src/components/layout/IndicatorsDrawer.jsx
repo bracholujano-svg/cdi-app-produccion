@@ -1,5 +1,6 @@
-import React from 'react';
-import AdvancedExecutiveDashboard from '../modals/AdvancedExecutiveDashboard';
+import React, { Suspense, lazy } from 'react';
+
+const AdvancedExecutiveDashboard = lazy(() => import('../modals/AdvancedExecutiveDashboard'));
 
 /**
  * IndicatorsDrawer: Renderiza los Indicadores Operativos (Resumen, Operaciones, Analítica-IA)
@@ -9,18 +10,19 @@ export default function IndicatorsDrawer({
   isOpen, 
   onClose, 
   orders = [], 
-  coordinationAlerts = [], 
-  setViewFilter, 
-  setShowDashboardModal, 
-  setShowPlantPlannerModal 
+  coordinationAlerts = []
 }) {
+  if (!isOpen) return null;
+
   return (
-    <AdvancedExecutiveDashboard 
-      orders={orders}
-      coordinationAlerts={coordinationAlerts}
-      onClose={onClose}
-      asDrawer={true}
-      isOpen={isOpen}
-    />
+    <Suspense fallback={null}>
+      <AdvancedExecutiveDashboard 
+        orders={orders}
+        coordinationAlerts={coordinationAlerts}
+        onClose={onClose}
+        asDrawer={true}
+        isOpen={isOpen}
+      />
+    </Suspense>
   );
 }

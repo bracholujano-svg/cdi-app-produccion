@@ -1,6 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
 import { supabase } from '../../supabaseClient';
 import { buildCdiLogoHtml, preloadCdiLogoBase64 } from '../../utils/cdiLogo';
 import { decodeCompactDocData, buildQRSvgMarkup } from '../../utils/colorQrHelper';
@@ -140,7 +138,11 @@ export default function PublicPdfViewer() {
     if (!printableAreaRef.current || !docData) return;
     setIsGeneratingPdf(true);
     try {
-      await preloadCdiLogoBase64();
+      const [, { default: html2canvas }, { default: jsPDF }] = await Promise.all([
+        preloadCdiLogoBase64(),
+        import('html2canvas'),
+        import('jspdf')
+      ]);
       const element = printableAreaRef.current;
       const canvas = await html2canvas(element, {
         scale: 2,

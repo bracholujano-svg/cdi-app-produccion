@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import localforage from 'localforage';
-import html2canvas from 'html2canvas';
-import jsPDF from 'jspdf';
 import {
   ArrowLeft,
   Clock,
@@ -574,6 +572,11 @@ export default function EtpCopilotForm({
       elemento.style.setProperty('overflow', 'visible', 'important');
       elemento.style.setProperty('max-height', 'none', 'important');
       elemento.style.setProperty('min-height', 'auto', 'important');
+
+      const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([
+        import('html2canvas'),
+        import('jspdf')
+      ]);
 
       const canvas = await html2canvas(elemento, {
         scale: 2,

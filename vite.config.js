@@ -122,23 +122,46 @@ export default defineConfig(({ mode }) => {
     chunkSizeWarningLimit: 3000,
     rollupOptions: {
       output: {
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return;
-          if (id.includes('@supabase/')) return 'vendor-supabase';
-          if (id.includes('jspdf') || id.includes('html2canvas')) return 'vendor-pdf';
-          if (id.includes('xlsx')) return 'vendor-xlsx';
-          if (id.includes('html5-qrcode')) return 'vendor-qr';
-          if (id.includes('lucide-react')) return 'vendor-icons';
-          if (
-            id.includes('/react/') ||
-            id.includes('\\react\\') ||
-            id.includes('/react-dom/') ||
-            id.includes('\\react-dom\\') ||
-            id.includes('/scheduler/') ||
-            id.includes('\\scheduler\\')
-          ) {
-            return 'vendor-react';
-          }
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-react',
+              test: (id) =>
+                id.includes('preload-helper') ||
+                /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id),
+              priority: 30
+            },
+            {
+              name: 'vendor-supabase',
+              test: /[\\/]node_modules[\\/]@supabase[\\/]/,
+              priority: 25
+            },
+            {
+              name: 'vendor-core',
+              test: /[\\/]node_modules[\\/](dompurify|localforage)[\\/]/,
+              priority: 22
+            },
+            {
+              name: 'vendor-icons',
+              test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+              priority: 20
+            },
+            {
+              name: 'vendor-qr',
+              test: /[\\/]node_modules[\\/]html5-qrcode[\\/]/,
+              priority: 10
+            },
+            {
+              name: 'vendor-xlsx',
+              test: /[\\/]node_modules[\\/]xlsx[\\/]/,
+              priority: 10
+            },
+            {
+              name: 'vendor-pdf',
+              test: /[\\/]node_modules[\\/](jspdf|html2canvas|canvg|stackblur-canvas|svg-pathdata|rgbcolor)[\\/]/,
+              priority: 10
+            }
+          ]
         }
       }
     }

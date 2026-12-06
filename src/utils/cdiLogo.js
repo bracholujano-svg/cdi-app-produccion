@@ -1,12 +1,12 @@
 export const CDI_LOGO_URL = '/cdi-logo.png';
-export const CDI_LOGO_ASPECT_RATIO = 400 / 332; // ≈ 1.204819 (proporción natural 400×332 px)
+export const CDI_LOGO_ASPECT_RATIO = 256 / 212; // ≈ 1.207547 (proporción natural 256×212 px)
 
 let cachedCdiLogoBase64 = '';
 let preloadPromise = null;
 
 /**
  * Pre-carga `/cdi-logo.png` y lo convierte en memoria a `data:image/png;base64,...`
- * respetando exactamente la proporción natural del escudo (400×332 px, ancho/alto ≈ 1.205)
+ * respetando exactamente la proporción natural del escudo (256×212 px, ancho/alto ≈ 1.208)
  * para garantizar 100% de compatibilidad con `html2canvas`, `jsPDF` y ventanas `window.open('', '_blank')`
  * sin deformar la imagen y sin latencia de red al imprimir.
  */
@@ -22,9 +22,9 @@ export const preloadCdiLogoBase64 = () => {
       img.crossOrigin = 'anonymous';
       img.onload = () => {
         try {
-          const natW = img.naturalWidth || 400;
-          const natH = img.naturalHeight || 332;
-          const maxDim = 400;
+          const natW = img.naturalWidth || 256;
+          const natH = img.naturalHeight || 212;
+          const maxDim = 256;
           const scale = Math.min(1, maxDim / Math.max(natW, natH));
           const targetW = Math.max(1, Math.round(natW * scale));
           const targetH = Math.max(1, Math.round(natH * scale));
