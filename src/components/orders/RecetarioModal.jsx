@@ -46,7 +46,7 @@ const RecetarioModal = () => {
         className={`${
           isMinimized
             ? 'hidden'
-            : 'fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[110] flex items-center justify-center animate-fade-in'
+            : 'fixed inset-0 bg-slate-900/75 z-[110] flex items-center justify-center animate-fade-in'
         } ${recetarioMaximized ? 'p-0' : 'p-2 md:p-4'}`}
       >
         <div
@@ -88,6 +88,7 @@ const RecetarioModal = () => {
               supervisorProfile={supervisorProfile}
               scannedQrTarget={scannedQrTarget}
               setScannedQrTarget={setScannedQrTarget}
+              isMinimized={isMinimized}
             />
           </div>
         </div>

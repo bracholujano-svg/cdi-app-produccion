@@ -21,6 +21,7 @@ dist-ssr
 supabase_auditoria_seguridad_readonly.sql
 supabase_remediacion_seguridad_f1_f2.sql
 supabase_delta_sync_mrp_updated_at.sql
+supabase_empaque_fix.sql
 
 # Editor directories and files
 .vscode/*

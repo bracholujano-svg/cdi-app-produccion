@@ -637,7 +637,7 @@ const QRScannerModal = () => {
 
   return (
     <div
-      className="fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[160] flex items-center justify-center p-3 sm:p-5 animate-fade-in"
+      className="fixed inset-0 bg-slate-900/75 z-[160] flex items-center justify-center p-3 sm:p-5 animate-fade-in"
       onClick={() => {
         stopCameraScanner();
         setShowQRScannerModal(false);

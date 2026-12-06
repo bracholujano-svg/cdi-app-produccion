@@ -1,28 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { Sun, Moon, AlertTriangle, FileText, LogOut, Bell, Activity, Menu, Truck, RefreshCw } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Sun, Moon, AlertTriangle, Truck, Menu, Bell, RefreshCw } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import { getDaysLeft } from '../../utils/helpers';
 import { showCdiBlueprintToast } from '../../utils/colorQrHelper';
-import CDILogo from '../ui/CDILogo';
 
-const Header = () => {
-  const {
-    orders,
-    supervisorProfile,
-    appTheme, setAppTheme,
-    isDarkMode, setIsDarkMode,
-    viewFilter, setViewFilter,
-    coordinationAlerts,
-    setShowCoordViewModal,
-    showReceptionModal, setShowReceptionModal,
-    showDossierModal, setShowDossierModal,
-    areaFilter,
-    setIsSidebarOpen,
-    triggerManualDeltaSync,
-    isSyncingOrders,
-    realtimeStatus
-  } = useAppContext();
-
+// Subcomponente aislado para que el temporizador de 30s no re-renderice el Header completo cada segundo
+const ManualSyncButton = React.memo(({ triggerManualDeltaSync, isSyncingOrders }) => {
   const [syncCooldown, setSyncCooldown] = useState(0);
 
   useEffect(() => {
@@ -46,40 +29,139 @@ const Header = () => {
     }
   };
 
-  const totalOrders = orders.length;
-  const despachadosCount = orders.filter(o => o && o.estadoInterno === 'DESPACHADO').length;
+  return (
+    <button
+      type="button"
+      onClick={handleManualSync}
+      disabled={syncCooldown > 0 || isSyncingOrders}
+      title={
+        syncCooldown > 0
+          ? `Sincronizar cambios (disponible en ${syncCooldown}s)`
+          : 'Sincronizar cambios'
+      }
+      aria-label="Sincronizar cambios"
+      className={`p-2 rounded-lg border transition-colors shrink-0 flex items-center justify-center ${
+        syncCooldown > 0 || isSyncingOrders
+          ? 'bg-slate-100 dark:bg-slate-800/50 border-[#E2E8F0] dark:border-[#1E293B] text-slate-400 dark:text-slate-500 cursor-not-allowed'
+          : 'bg-white dark:bg-[#0B1120] border-[#E2E8F0] dark:border-[#1E293B] text-slate-600 dark:text-slate-300 hover:bg-[#1E293B] hover:text-white hover:border-[#1E293B] cursor-pointer shadow-2xs'
+      }`}
+    >
+      <RefreshCw size={15} className={isSyncingOrders ? 'animate-spin' : ''} />
+    </button>
+  );
+});
 
-  const getEffectiveDate = (o) => {
-    if (!o) return null;
-    const pNum = String(o.pedidoNum || "").toUpperCase();
-    const alertMatch = coordinationAlerts?.find(a => String(a?.pedidoNum || "").toUpperCase() === pNum);
-    return alertMatch?.fechaEntrega;
-  };
+const Header = () => {
+  const {
+    orders,
+    supervisorProfile,
+    isDarkMode, setIsDarkMode,
+    viewFilter, setViewFilter,
+    coordinationAlerts,
+    setShowCoordViewModal,
+    setShowReceptionModal,
+    areaFilter,
+    setIsSidebarOpen,
+    triggerManualDeltaSync,
+    isSyncingOrders,
+    realtimeStatus
+  } = useAppContext();
 
-  const atrasadosCount = orders.filter(o => o && o.estadoInterno !== 'DESPACHADO' && getDaysLeft(getEffectiveDate(o)) !== null && getDaysLeft(getEffectiveDate(o)) < 0).length;
+  // Cálculo unificado O(N) con Map de alertas para evitar búsquedas repetidas O(N*M) en cada render
+  const headerStats = useMemo(() => {
+    const safeOrders = Array.isArray(orders) ? orders : [];
+    const safeAlerts = Array.isArray(coordinationAlerts) ? coordinationAlerts : [];
 
-  const urgentOrdersForMarquee = orders.filter(o => o && o.estadoInterno !== 'DESPACHADO' && getDaysLeft(getEffectiveDate(o)) !== null && getDaysLeft(getEffectiveDate(o)) <= 3).sort((a, b) => getDaysLeft(getEffectiveDate(a)) - getDaysLeft(getEffectiveDate(b)));
-  const mostUrgentOrder = urgentOrdersForMarquee.length > 0 ? urgentOrdersForMarquee[0] : null;
+    const alertsMap = new Map();
+    for (let i = 0; i < safeAlerts.length; i++) {
+      const a = safeAlerts[i];
+      const key = String(a?.pedidoNum || '').trim().toUpperCase();
+      if (key && !alertsMap.has(key)) {
+        alertsMap.set(key, a.fechaEntrega || null);
+      }
+    }
 
-  const pendingReceptions = orders.filter(o => 
-    o?.transferenciaPendiente && 
-    (areaFilter === 'Todas' || areaFilter === 'Administrador / Todos' || o.transferenciaPendiente.haciaArea === areaFilter)
-  ).length;
+    const isAllAreas = areaFilter === 'Todas' || areaFilter === 'Administrador / Todos';
+    let despachadosCount = 0;
+    let atrasadosCount = 0;
+    let pendingReceptions = 0;
+    let rejectedReceptions = 0;
+    let mostUrgentOrder = null;
+    let mostUrgentDays = Infinity;
+    let urgentTotalCount = 0;
 
-  const rejectedReceptions = orders.filter(o => 
-    o && (areaFilter === 'Todas' || areaFilter === 'Administrador / Todos' || o.areaActual === areaFilter) &&
-    (o.estadoInterno || "").startsWith("RECHAZADO POR")
-  ).length;
+    for (let i = 0; i < safeOrders.length; i++) {
+      const o = safeOrders[i];
+      if (!o) continue;
 
-  const totalNotifications = pendingReceptions + rejectedReceptions;
+      if (o.estadoInterno === 'DESPACHADO') {
+        despachadosCount++;
+      } else {
+        const pNum = String(o.pedidoNum || '').trim().toUpperCase();
+        const effDate = alertsMap.get(pNum);
+        const dLeft = getDaysLeft(effDate);
+        if (dLeft !== null) {
+          if (dLeft < 0) {
+            atrasadosCount++;
+          }
+          if (dLeft <= 3) {
+            urgentTotalCount++;
+            if (dLeft < mostUrgentDays) {
+              mostUrgentDays = dLeft;
+              mostUrgentOrder = o;
+            }
+          }
+        }
+      }
+
+      if (
+        o.transferenciaPendiente &&
+        (isAllAreas || o.transferenciaPendiente.haciaArea === areaFilter)
+      ) {
+        pendingReceptions++;
+      }
+
+      if (
+        (isAllAreas || o.areaActual === areaFilter) &&
+        (o.estadoInterno || '').startsWith('RECHAZADO POR')
+      ) {
+        rejectedReceptions++;
+      }
+    }
+
+    return {
+      totalOrders: safeOrders.length,
+      despachadosCount,
+      atrasadosCount,
+      mostUrgentOrder,
+      mostUrgentDays,
+      urgentTotalCount,
+      totalNotifications: pendingReceptions + rejectedReceptions
+    };
+  }, [orders, coordinationAlerts, areaFilter]);
+
+  const {
+    totalOrders,
+    despachadosCount,
+    atrasadosCount,
+    mostUrgentOrder,
+    mostUrgentDays,
+    urgentTotalCount,
+    totalNotifications
+  } = headerStats;
 
   return (
     <div className="sticky top-0 z-[50] w-full bg-white dark:bg-[#111827] border-b border-[#E2E8F0] dark:border-[#1E293B]">
       {mostUrgentOrder && (
-        <div className="bg-[#991B1B] text-white py-1.5 border-b border-red-900/60 whitespace-nowrap overflow-hidden">
-          <div className="flex animate-marquee items-center text-xs md:text-sm font-semibold tracking-wider w-max pr-[100vw] tabular-nums">
-            <span className="flex items-center gap-2">
-              <AlertTriangle size={15} className="text-[#FDE68A]" /> PEDIDO PRÓXIMO: {mostUrgentOrder.cliente} (Pedido #{mostUrgentOrder.pedidoNum}) — FALTAN {getDaysLeft(getEffectiveDate(mostUrgentOrder))} DÍAS
+        <div className="bg-[#991B1B] text-white py-1.5 px-3 border-b border-red-900/60 overflow-hidden">
+          <div className="flex items-center justify-center gap-2 text-xs md:text-sm font-semibold tracking-wide tabular-nums truncate">
+            <AlertTriangle size={15} className="text-[#FDE68A] shrink-0" />
+            <span className="truncate">
+              PEDIDO PRÓXIMO: {mostUrgentOrder.cliente} (Pedido #{mostUrgentOrder.pedidoNum}) —{' '}
+              {mostUrgentDays < 0
+                ? `ATRASADO ${Math.abs(mostUrgentDays)} DÍAS`
+                : `FALTAN ${mostUrgentDays} DÍAS`}
+              {urgentTotalCount > 1 ? ` • +${urgentTotalCount - 1} ítems prioritarios` : ''}
             </span>
           </div>
         </div>
@@ -257,7 +339,7 @@ const Header = () => {
                     ? 'bg-[#10B981]'
                     : realtimeStatus === 'OFFLINE'
                     ? 'bg-[#EF4444]'
-                    : 'bg-[#F59E0B] animate-pulse'
+                    : 'bg-[#F59E0B]'
                 }`}
               />
               <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
@@ -269,24 +351,10 @@ const Header = () => {
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={handleManualSync}
-              disabled={syncCooldown > 0 || isSyncingOrders}
-              title={
-                syncCooldown > 0
-                  ? `Sincronizar cambios (disponible en ${syncCooldown}s)`
-                  : 'Sincronizar cambios'
-              }
-              aria-label="Sincronizar cambios"
-              className={`p-2 rounded-lg border transition-all shrink-0 flex items-center justify-center ${
-                syncCooldown > 0 || isSyncingOrders
-                  ? 'bg-slate-100 dark:bg-slate-800/50 border-[#E2E8F0] dark:border-[#1E293B] text-slate-400 dark:text-slate-500 cursor-not-allowed'
-                  : 'bg-white dark:bg-[#0B1120] border-[#E2E8F0] dark:border-[#1E293B] text-slate-600 dark:text-slate-300 hover:bg-[#1E293B] hover:text-white hover:border-[#1E293B] cursor-pointer shadow-2xs'
-              }`}
-            >
-              <RefreshCw size={15} className={isSyncingOrders ? 'animate-spin' : ''} />
-            </button>
+            <ManualSyncButton
+              triggerManualDeltaSync={triggerManualDeltaSync}
+              isSyncingOrders={isSyncingOrders}
+            />
 
             <button
               type="button"
@@ -304,4 +372,4 @@ const Header = () => {
   );
 };
 
-export default Header;
+export default React.memo(Header);

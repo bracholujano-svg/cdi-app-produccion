@@ -1,5 +1,5 @@
 import EtpSupervisorDashboard from './components/views/EtpSupervisorDashboard';
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { supabase } from './supabaseClient';
 import { deepSanitize } from './utils/security';
 import {
@@ -69,7 +69,9 @@ function MainApp() {
   const [showTransferSuccessModal, setShowTransferSuccessModal] = useState(false);
 const {
     supabaseData,
-    orders, setOrders, coordinationAlerts, setCoordinationAlerts, syncOrderToSupabase, syncAlertToSupabase,
+    orders, setOrders, coordinationAlerts, setCoordinationAlerts,
+    syncOrderToSupabase, syncOrdersBatchToSupabase,
+    syncAlertToSupabase, syncAlertsBatchToSupabase,
     inventoryReservations,
     showMaterialsAlertModal, setShowMaterialsAlertModal,
     activeAlertMaterials, setActiveAlertMaterials,
@@ -140,9 +142,9 @@ const {
     selectedBulkOrders, setSelectedBulkOrders,
     showBulkModal, setShowBulkModal,
     showDossierModal,
-    setShowReceptionModal,
+    showReceptionModal, setShowReceptionModal,
     setScannedQrTarget,
-    setShowQRScannerModal,
+    showQRScannerModal, setShowQRScannerModal,
   } = useAppContext();
 
   // Redirección automática cuando se escanea un código QR con el lector de Google del teléfono (?qr=COLOR | EMPAQUE | DESPACHO | PLANO)
@@ -274,9 +276,7 @@ const {
 
   const searchTerm = useAppStore(state => state.searchTerm);
   const setSearchTerm = useAppStore(state => state.setSearchTerm);
-  const materialsSearchTerm = useAppStore(state => state.materialsSearchTerm);
   const setMaterialsSearchTerm = useAppStore(state => state.setMaterialsSearchTerm);
-  const itemSearchTerm = useAppStore(state => state.itemSearchTerm);
   const setItemSearchTerm = useAppStore(state => state.setItemSearchTerm);
   const clientFilter = useAppStore(state => state.clientFilter);
   const setClientFilter = useAppStore(state => state.setClientFilter);
@@ -351,17 +351,21 @@ const {
 
       const alertObj = coordinationAlerts.find(a => a.id === alertId);
       if (alertObj) {
-          const updatedOrders = orders.map(o => 
-              (o.pedidoNum || "").toUpperCase() === (alertObj.pedidoNum || "").toUpperCase() 
-              ? { ...o, fechaEntregaPrometida: newDate } 
-              : o
-          );
-          setOrders(updatedOrders);
-          updatedOrders.forEach(o => {
-              if ((o.pedidoNum || "").toUpperCase() === (alertObj.pedidoNum || "").toUpperCase()) {
-                  syncOrderToSupabase(o);
+          const targetPedUpper = (alertObj.pedidoNum || "").toUpperCase();
+          const affectedOrders = [];
+          const updatedOrders = orders.map(o => {
+              if ((o.pedidoNum || "").toUpperCase() === targetPedUpper) {
+                  const updated = { ...o, fechaEntregaPrometida: newDate };
+                  affectedOrders.push(updated);
+                  return updated;
               }
+              return o;
           });
+          setOrders(updatedOrders);
+          if (affectedOrders.length > 0) {
+              if (syncOrdersBatchToSupabase) syncOrdersBatchToSupabase(affectedOrders);
+              else affectedOrders.forEach(o => syncOrderToSupabase(o));
+          }
       }
   };
 
@@ -525,7 +529,11 @@ const {
 
     const newOrdersList = [...orders, ...newOrders];
     setOrders(newOrdersList);
-    newOrders.forEach(o => syncOrderToSupabase(o));
+    if (syncOrdersBatchToSupabase) {
+      syncOrdersBatchToSupabase(newOrders);
+    } else {
+      newOrders.forEach(o => syncOrderToSupabase(o));
+    }
     setShowAddModal(false);
     setExcelSearchSuccess(`✅ ${newOrders.length} productos cargados exitosamente. ${skippedCount > 0 ? `(${skippedCount} omitidos por estar duplicados)` : ''}`);
     setTimeout(() => setExcelSearchSuccess(""), 5000);
@@ -627,6 +635,7 @@ const {
         fecha: new Date().toISOString()
       };
 
+      const ordersToSync = [];
       ids.forEach((id, index) => {
           const order = newOrdersList.find(o => o?.id === id);
           if(order) {
@@ -636,10 +645,14 @@ const {
               updatedOrder.isTerminado = isTerminadoFlag;
             }
             newOrdersList = newOrdersList.map(o => o?.id === id ? updatedOrder : o);
-            syncOrderToSupabase(updatedOrder);
+            ordersToSync.push(updatedOrder);
           }
       });
       setOrders(newOrdersList);
+      if (ordersToSync.length > 0) {
+        if (syncOrdersBatchToSupabase) syncOrdersBatchToSupabase(ordersToSync);
+        else ordersToSync.forEach(o => syncOrderToSupabase(o));
+      }
       setShiftNoteText(""); setTempPhoto(null);
       setShowBulkModal(false);
       setSelectedBulkOrders([]);
@@ -671,16 +684,21 @@ const {
         fecha: new Date().toISOString()
       };
 
+      const ordersToSync = [];
       ids.forEach((id, index) => {
           const order = newOrdersList.find(o => o?.id === id);
           if(order) {
             const newNote = sanitizeQualityNoteEntry({ ...newNoteBase, area: order.areaActual, id: Date.now() + index });
             const updatedOrder = { ...order, bitacoraCalidad: [...(order.bitacoraCalidad || []), newNote] };
             newOrdersList = newOrdersList.map(o => o?.id === id ? updatedOrder : o);
-            syncOrderToSupabase(updatedOrder);
+            ordersToSync.push(updatedOrder);
           }
       });
       setOrders(newOrdersList);
+      if (ordersToSync.length > 0) {
+        if (syncOrdersBatchToSupabase) syncOrdersBatchToSupabase(ordersToSync);
+        else ordersToSync.forEach(o => syncOrderToSupabase(o));
+      }
       setCalidadNota(""); setCalidadPhoto(null);
       setShowBulkModal(false);
       setSelectedBulkOrders([]);
@@ -708,8 +726,14 @@ const {
         if (updatedOrders) setOrders(updatedOrders);
         if (updatedAlerts) setCoordinationAlerts(updatedAlerts);
         
-        for (const o of (ordersToSync || [])) await syncOrderToSupabase(o);
-        for (const a of (alertsToSync || [])) await syncAlertToSupabase(a);
+        if (ordersToSync?.length > 0) {
+          if (syncOrdersBatchToSupabase) await syncOrdersBatchToSupabase(ordersToSync);
+          else for (const o of ordersToSync) await syncOrderToSupabase(o);
+        }
+        if (alertsToSync?.length > 0) {
+          if (syncAlertsBatchToSupabase) await syncAlertsBatchToSupabase(alertsToSync);
+          else for (const a of alertsToSync) await syncAlertToSupabase(a);
+        }
         
         setTempAssignedPersonnel({});
         setTransferNota('');
@@ -738,8 +762,14 @@ const {
       if (updatedOrders) setOrders(updatedOrders);
       if (updatedAlerts) setCoordinationAlerts(updatedAlerts);
 
-      for (const o of (ordersToSync || [])) await syncOrderToSupabase(o);
-      for (const a of (alertsToSync || [])) await syncAlertToSupabase(a);
+      if (ordersToSync?.length > 0) {
+        if (syncOrdersBatchToSupabase) await syncOrdersBatchToSupabase(ordersToSync);
+        else for (const o of ordersToSync) await syncOrderToSupabase(o);
+      }
+      if (alertsToSync?.length > 0) {
+        if (syncAlertsBatchToSupabase) await syncAlertsBatchToSupabase(alertsToSync);
+        else for (const a of alertsToSync) await syncAlertToSupabase(a);
+      }
 
       if (selectedOrder && ids.includes(selectedOrder.id)) {
         setSelectedOrder(null);
@@ -783,8 +813,14 @@ const {
         if (updatedOrders) setOrders(updatedOrders);
         if (updatedAlerts) setCoordinationAlerts(updatedAlerts);
         
-        for (const o of (ordersToSync || [])) await syncOrderToSupabase(o);
-        for (const a of (alertsToSync || [])) await syncAlertToSupabase(a);
+        if (ordersToSync?.length > 0) {
+          if (syncOrdersBatchToSupabase) await syncOrdersBatchToSupabase(ordersToSync);
+          else for (const o of ordersToSync) await syncOrderToSupabase(o);
+        }
+        if (alertsToSync?.length > 0) {
+          if (syncAlertsBatchToSupabase) await syncAlertsBatchToSupabase(alertsToSync);
+          else for (const a of alertsToSync) await syncAlertToSupabase(a);
+        }
     } catch (err) {
         alert('Error en recepción: ' + err.message);
     }
@@ -834,13 +870,20 @@ const {
 
   const saveBatchCoordination = () => {
     const newAlerts = [...coordinationAlerts, ...coordList];
-    setCoordinationAlerts(newAlerts); coordList.forEach(a => syncAlertToSupabase(a));
+    setCoordinationAlerts(newAlerts);
+    if (syncAlertsBatchToSupabase) syncAlertsBatchToSupabase(coordList);
+    else coordList.forEach(a => syncAlertToSupabase(a));
     
     let updatedOrders = [...orders];
     coordList.forEach(item => {
         updatedOrders = updatedOrders.map(o => (o?.pedidoNum || "").toUpperCase() === item.pedidoNum ? { ...o, prioridad: 'ALTA', fechaEntregaPrometida: item.fechaEntrega } : o);
     });
-    setOrders(updatedOrders); updatedOrders.filter(o => coordList.some(c => c.pedidoNum === o.pedidoNum)).forEach(o => syncOrderToSupabase(o));
+    setOrders(updatedOrders);
+    const affectedOrders = updatedOrders.filter(o => coordList.some(c => c.pedidoNum === o.pedidoNum));
+    if (affectedOrders.length > 0) {
+      if (syncOrdersBatchToSupabase) syncOrdersBatchToSupabase(affectedOrders);
+      else affectedOrders.forEach(o => syncOrderToSupabase(o));
+    }
     
     setCoordList([]); setShowCoordinationModal(false);
 
@@ -974,6 +1017,35 @@ const {
     });
     return map;
   }, [coordinationAlerts]);
+
+  const ordersByPedidoMap = React.useMemo(() => {
+    const map = new Map();
+    (orders || []).forEach(o => {
+      if (!o) return;
+      const key = String(o.pedidoNum || "S/N").trim();
+      const arr = map.get(key);
+      if (arr) {
+        arr.push(o);
+      } else {
+        map.set(key, [o]);
+      }
+    });
+    return map;
+  }, [orders]);
+
+  const handleSelectGroup = useCallback((pNum) => {
+    setSelectedGroupPedido(pNum);
+    setItemSearchTerm('');
+  }, [setSelectedGroupPedido, setItemSearchTerm]);
+
+  const handleSelectOrder = useCallback((ord) => {
+    setSelectedOrder(ord);
+  }, [setSelectedOrder]);
+
+  const handleOpenMaterialsAlert = useCallback((materials) => {
+    setActiveAlertMaterials(materials);
+    setShowMaterialsAlertModal(true);
+  }, [setActiveAlertMaterials, setShowMaterialsAlertModal]);
 
   const filteredOrders = React.useMemo(() => {
     const st = searchTerm.toLowerCase().trim();
@@ -1127,8 +1199,13 @@ const {
           totalPages={totalPages}
           currentPage={currentPage}
           setCurrentPage={setCurrentPage}
-          onSelectGroup={(pNum) => { setSelectedGroupPedido(pNum); setItemSearchTerm(''); }}
-          onSelectOrder={(ord) => setSelectedOrder(ord)}
+          onSelectGroup={handleSelectGroup}
+          onSelectOrder={handleSelectOrder}
+          ordersByPedidoMap={ordersByPedidoMap}
+          viewFilter={viewFilter}
+          areaFilter={areaFilter}
+          inventoryReservations={inventoryReservations}
+          onOpenMaterialsAlert={handleOpenMaterialsAlert}
         />
       ) : (
         <OrderGrid 
@@ -1137,27 +1214,41 @@ const {
           groupedArray={groupedArray} 
           totalPages={totalPages} 
           currentPage={currentPage} 
-          setCurrentPage={setCurrentPage} 
+          setCurrentPage={setCurrentPage}
+          ordersByPedidoMap={ordersByPedidoMap}
+          viewFilter={viewFilter}
+          areaFilter={areaFilter}
+          inventoryReservations={inventoryReservations}
+          onOpenGroup={handleSelectGroup}
+          onOpenMaterialsAlert={handleOpenMaterialsAlert}
         />
       )}
 
-      <GroupDetailsModal activeGroupObj={activeGroupObj} handleImageUpload={handleImageUpload} addShiftNote={addShiftNote} toggleMic={toggleMic} isListening={isListening} activeDictationTarget={activeDictationTarget} />
+      {Boolean(activeGroupObj) && (
+        <GroupDetailsModal activeGroupObj={activeGroupObj} handleImageUpload={handleImageUpload} addShiftNote={addShiftNote} toggleMic={toggleMic} isListening={isListening} activeDictationTarget={activeDictationTarget} />
+      )}
 
-      <RecetarioModal />
-      <ReceptionModal processReception={processReception} processBulkReception={processBulkReception} />
+      {showRecetarioModal && <RecetarioModal />}
+      {showReceptionModal && (
+        <ReceptionModal processReception={processReception} processBulkReception={processBulkReception} />
+      )}
 
-      <AddOrderModal createOrder={createOrder} createBulkOrders={createBulkOrders} doExcelSearch={doExcelSearch} />
+      {showAddModal && (
+        <AddOrderModal createOrder={createOrder} createBulkOrders={createBulkOrders} doExcelSearch={doExcelSearch} />
+      )}
 
-      <OrderDetailsModal 
-        handleImageUpload={handleImageUpload}
-        addShiftNote={addShiftNote}
-        addQualityNote={addQualityNote}
-        updateTransfer={updateTransfer}
-        shareToWhatsApp={shareToWhatsApp}
-        toggleMic={toggleMic}
-        isListening={isListening}
-        activeDictationTarget={activeDictationTarget}
-      />
+      {Boolean(selectedOrder) && (
+        <OrderDetailsModal 
+          handleImageUpload={handleImageUpload}
+          addShiftNote={addShiftNote}
+          addQualityNote={addQualityNote}
+          updateTransfer={updateTransfer}
+          shareToWhatsApp={shareToWhatsApp}
+          toggleMic={toggleMic}
+          isListening={isListening}
+          activeDictationTarget={activeDictationTarget}
+        />
+      )}
       
       {showBulkModal && (
         <BulkOrderDetailsModal
@@ -1239,11 +1330,13 @@ const {
         />
       )}
 
-      <CoordinationModal addItemToCoordList={addItemToCoordList} saveBatchCoordination={saveBatchCoordination} />
+      {showCoordinationModal && (
+        <CoordinationModal addItemToCoordList={addItemToCoordList} saveBatchCoordination={saveBatchCoordination} />
+      )}
 
-      <ReportPreviewModal />
+      {showReportPreviewModal && <ReportPreviewModal />}
 
-      <QRScannerModal />
+      {showQRScannerModal && <QRScannerModal />}
 
       {showCoordViewModal && <CoordViewModal deleteAlert={deleteAlert} />}
 
@@ -1270,7 +1363,7 @@ const {
 
       {/* MODAL DE CONFIRMACIÓN DE ENTREGA DE SECCIÓN Y CIERRE AUTOMÁTICO EN CASCADA */}
       {showTransferSuccessModal && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[260] flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 bg-slate-950/75 z-[260] flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white dark:bg-slate-900 border-2 border-emerald-500/60 rounded-3xl max-w-md w-full p-6 md:p-8 shadow-2xl text-center space-y-5 animate-in zoom-in-95 duration-200">
             <div className="w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto shadow-inner">
               <CheckCircle className="w-10 h-10" strokeWidth={2.5} />

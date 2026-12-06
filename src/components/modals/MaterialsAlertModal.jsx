@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { AlertTriangle, AlertCircle, Search, MapPin, FileText, Package, CheckCircle2 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 const formatQty = (val) => {
     const num = Number(val);
@@ -24,56 +25,96 @@ export default function MaterialsAlertModal({
     const materialsSearchTerm = useAppStore(state => state.materialsSearchTerm);
     const setMaterialsSearchTerm = useAppStore(state => state.setMaterialsSearchTerm);
 
-    const safeList = Array.isArray(activeAlertMaterials) ? activeAlertMaterials : [];
+    const [localSearch, setLocalSearch] = useState(materialsSearchTerm || '');
+    const debouncedSearch = useDebouncedValue(localSearch, 250);
+    const [visibleFaltantes, setVisibleFaltantes] = useState(30);
+    const [visibleDisponibles, setVisibleDisponibles] = useState(30);
+
+    useEffect(() => {
+        setLocalSearch(materialsSearchTerm || '');
+    }, [materialsSearchTerm]);
+
+    useEffect(() => {
+        if (debouncedSearch !== (materialsSearchTerm || '')) {
+            setMaterialsSearchTerm(debouncedSearch);
+        }
+    }, [debouncedSearch, materialsSearchTerm, setMaterialsSearchTerm]);
+
+    useEffect(() => {
+        setVisibleFaltantes(30);
+        setVisibleDisponibles(30);
+    }, [debouncedSearch, activeAlertMaterials]);
+
+    const safeList = useMemo(
+        () => (Array.isArray(activeAlertMaterials) ? activeAlertMaterials : []),
+        [activeAlertMaterials]
+    );
     const isNoMaterials = safeList.length === 0;
 
     // Detectar contexto (pedido y si corresponde a un producto específico codpt)
-    const samplePedido = firstNonEmpty(safeList[0]?.pedido_sin, safeList[0]?.pedido_num);
-    const uniqueCodPts = Array.from(new Set(safeList.map(m => m.codpt).filter(Boolean)));
-    const singleCodPt = uniqueCodPts.length === 1 ? uniqueCodPts[0] : null;
-    const singleProdName = singleCodPt
-        ? firstNonEmpty(safeList.find(m => m.codpt === singleCodPt)?.producto)
-        : (safeList.length > 0 && new Set(safeList.map(m => m.producto).filter(Boolean)).size === 1
-            ? firstNonEmpty(safeList.find(m => m.producto)?.producto)
-            : '');
-
-    const hasSinStock = safeList.some(m => (m.pendiente ?? m.faltante ?? 0) > 0 && (m.existencia ?? m.stockRestanteGlobal ?? 0) <= 0);
-    const hasPendienteEntrega = safeList.some(m => (m.pendiente ?? m.faltante ?? 0) > 0 && (m.existencia ?? m.stockRestanteGlobal ?? 0) > 0);
-    const isModalAlert = hasSinStock || hasPendienteEntrega;
+    const {
+        samplePedido,
+        singleCodPt,
+        singleProdName,
+        hasSinStock,
+        hasPendienteEntrega,
+        isModalAlert
+    } = useMemo(() => {
+        const sPedido = firstNonEmpty(safeList[0]?.pedido_sin, safeList[0]?.pedido_num);
+        const uCodPts = Array.from(new Set(safeList.map(m => m.codpt).filter(Boolean)));
+        const sCodPt = uCodPts.length === 1 ? uCodPts[0] : null;
+        const sProdName = sCodPt
+            ? firstNonEmpty(safeList.find(m => m.codpt === sCodPt)?.producto)
+            : (safeList.length > 0 && new Set(safeList.map(m => m.producto).filter(Boolean)).size === 1
+                ? firstNonEmpty(safeList.find(m => m.producto)?.producto)
+                : '');
+        const sinStock = safeList.some(m => (m.pendiente ?? m.faltante ?? 0) > 0 && (m.existencia ?? m.stockRestanteGlobal ?? 0) <= 0);
+        const pendEntrega = safeList.some(m => (m.pendiente ?? m.faltante ?? 0) > 0 && (m.existencia ?? m.stockRestanteGlobal ?? 0) > 0);
+        return {
+            samplePedido: sPedido,
+            singleCodPt: sCodPt,
+            singleProdName: sProdName,
+            hasSinStock: sinStock,
+            hasPendienteEntrega: pendEntrega,
+            isModalAlert: sinStock || pendEntrega
+        };
+    }, [safeList]);
     
-    const filtered = safeList.filter(m => {
-        if (!materialsSearchTerm) return true;
-        const term = materialsSearchTerm.toLowerCase().trim();
-        return (
-            firstNonEmpty(m.referencia, m.descripcion).toLowerCase().includes(term) ||
-            firstNonEmpty(m.idreferencia, m.id_referencia).toLowerCase().includes(term) ||
-            firstNonEmpty(m.numero_rq).toLowerCase().includes(term) ||
-            firstNonEmpty(m.codpt).toLowerCase().includes(term) ||
-            firstNonEmpty(m.producto).toLowerCase().includes(term) ||
-            firstNonEmpty(m.ubicacion).toLowerCase().includes(term)
-        );
-    });
-    
-    const faltantes = filtered
-        .filter(m => (m.pendiente ?? m.faltante ?? 0) > 0)
-        .sort((a, b) => {
-            const aSinStock = (a.existencia ?? a.stockRestanteGlobal ?? 0) <= 0 ? 1 : 0;
-            const bSinStock = (b.existencia ?? b.stockRestanteGlobal ?? 0) <= 0 ? 1 : 0;
-            if (bSinStock !== aSinStock) return bSinStock - aSinStock;
-            return (b.pendiente ?? b.faltante ?? 0) - (a.pendiente ?? a.faltante ?? 0);
-        });
+    const { faltantes, disponibles } = useMemo(() => {
+        const term = debouncedSearch.toLowerCase().trim();
+        const filtered = !term
+            ? safeList
+            : safeList.filter(m =>
+                firstNonEmpty(m.referencia, m.descripcion).toLowerCase().includes(term) ||
+                firstNonEmpty(m.idreferencia, m.id_referencia).toLowerCase().includes(term) ||
+                firstNonEmpty(m.numero_rq).toLowerCase().includes(term) ||
+                firstNonEmpty(m.codpt).toLowerCase().includes(term) ||
+                firstNonEmpty(m.producto).toLowerCase().includes(term) ||
+                firstNonEmpty(m.ubicacion).toLowerCase().includes(term)
+            );
 
-    const disponibles = filtered.filter(m => (m.pendiente ?? m.faltante ?? 0) <= 0);
+        const falt = filtered
+            .filter(m => (m.pendiente ?? m.faltante ?? 0) > 0)
+            .sort((a, b) => {
+                const aSinStock = (a.existencia ?? a.stockRestanteGlobal ?? 0) <= 0 ? 1 : 0;
+                const bSinStock = (b.existencia ?? b.stockRestanteGlobal ?? 0) <= 0 ? 1 : 0;
+                if (bSinStock !== aSinStock) return bSinStock - aSinStock;
+                return (b.pendiente ?? b.faltante ?? 0) - (a.pendiente ?? a.faltante ?? 0);
+            });
+
+        const disp = filtered.filter(m => (m.pendiente ?? m.faltante ?? 0) <= 0);
+        return { faltantes: falt, disponibles: disp };
+    }, [safeList, debouncedSearch]);
 
     return (
-        <div className="fixed inset-0 bg-black/80 z-[150] flex items-center justify-center p-3 sm:p-4">
-            <div className={`w-full max-w-7xl theme-bg-card rounded-3xl border shadow-2xl overflow-hidden animate-in zoom-in duration-300 ${isNoMaterials ? 'border-yellow-500/30' : hasSinStock ? 'border-red-500/40' : isModalAlert ? 'border-amber-500/40' : 'border-green-500/30'}`}>
+        <div className="fixed inset-0 bg-slate-950/80 z-[150] flex items-center justify-center p-3 sm:p-4">
+            <div className={`w-full max-w-7xl theme-bg-card rounded-3xl border shadow-xl overflow-hidden animate-in zoom-in-95 duration-150 ${isNoMaterials ? 'border-yellow-500/30' : hasSinStock ? 'border-red-500/40' : isModalAlert ? 'border-amber-500/40' : 'border-green-500/30'}`}>
                 
                 {/* CABECERA */}
                 <div className={`p-4 sm:p-5 border-b flex flex-wrap justify-between items-center gap-3 shrink-0 ${isNoMaterials ? 'bg-yellow-500/10 border-yellow-500/20' : hasSinStock ? 'bg-red-500/10 border-red-500/20' : isModalAlert ? 'bg-amber-500/10 border-amber-500/20' : 'bg-green-500/10 border-green-500/20'}`}>
                     <div className="flex flex-col gap-1">
                         <h2 className={`text-lg font-black uppercase flex items-center gap-2 ${isNoMaterials ? 'text-yellow-600' : hasSinStock ? 'text-red-600 dark:text-red-400' : isModalAlert ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                            <AlertTriangle size={"1.2em"} className={isModalAlert && !isNoMaterials ? "animate-pulse" : ""}/>
+                            <AlertTriangle size={"1.2em"} />
                             {isNoMaterials
                                 ? 'Sin Insumos Requeridos'
                                 : hasSinStock
@@ -102,9 +143,9 @@ export default function MaterialsAlertModal({
                             <input 
                                 type="text" 
                                 placeholder="Buscar Material, Ref, RQ o Producto..." 
-                                value={materialsSearchTerm || ''} 
-                                onChange={(e) => setMaterialsSearchTerm(e.target.value)} 
-                                className="w-full pl-9 pr-3 py-2 rounded-xl theme-bg-input border theme-border font-bold text-sm outline-none focus:ring-2 focus:ring-[var(--color-primary)] transition-all placeholder:font-normal"
+                                value={localSearch} 
+                                onChange={(e) => setLocalSearch(e.target.value)} 
+                                className="w-full pl-9 pr-3 py-2 rounded-xl theme-bg-input border theme-border font-bold text-sm outline-none focus:ring-2 focus:ring-[var(--color-primary)] transition-colors placeholder:font-normal"
                             />
                         </div>
                     )}
@@ -144,7 +185,8 @@ export default function MaterialsAlertModal({
                             {/* COLUMNA 1: PENDIENTES / SIN STOCK */}
                             <div className="space-y-3">
                                 {faltantes.length > 0 ? (
-                                    faltantes.map((mat, i) => {
+                                    <>
+                                    {faltantes.slice(0, visibleFaltantes).map((mat, i) => {
                                         const idRef = firstNonEmpty(mat.idreferencia, mat.id_referencia, mat['Id Referencia']) || 'S/N';
                                         const refName = firstNonEmpty(mat.referencia, mat.descripcion, mat.Descripcion, mat.Referencia) || `REFERENCIA ${idRef}`;
                                         const rqNum = firstNonEmpty(mat.numero_rq, mat.numero) || 'S/N';
@@ -274,7 +316,17 @@ export default function MaterialsAlertModal({
                                                 </div>
                                             </div>
                                         );
-                                    })
+                                    })}
+                                    {faltantes.length > visibleFaltantes && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setVisibleFaltantes((prev) => prev + 30)}
+                                            className="w-full py-2.5 px-4 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-700 dark:text-red-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                                        >
+                                            Mostrar más insumos faltantes ({faltantes.length - visibleFaltantes} restantes)
+                                        </button>
+                                    )}
+                                    </>
                                 ) : (
                                     <div className="p-6 rounded-xl border border-dashed border-emerald-400 bg-emerald-500/10 text-center">
                                         <span className="text-sm font-black text-emerald-600 dark:text-emerald-400 uppercase">✅ Ningún material pendiente por entregar.</span>
@@ -285,7 +337,8 @@ export default function MaterialsAlertModal({
                             {/* COLUMNA 2: INSUMOS COMPLETOS / ENTREGADOS */}
                             <div className="space-y-3">
                                 {disponibles.length > 0 ? (
-                                    disponibles.map((mat, i) => {
+                                    <>
+                                    {disponibles.slice(0, visibleDisponibles).map((mat, i) => {
                                         const idRef = firstNonEmpty(mat.idreferencia, mat.id_referencia, mat['Id Referencia']) || 'S/N';
                                         const refName = firstNonEmpty(mat.referencia, mat.descripcion, mat.Descripcion, mat.Referencia) || `REFERENCIA ${idRef}`;
                                         const rqNum = firstNonEmpty(mat.numero_rq, mat.numero) || 'S/N';
@@ -367,7 +420,17 @@ export default function MaterialsAlertModal({
                                                 </div>
                                             </div>
                                         );
-                                    })
+                                    })}
+                                    {disponibles.length > visibleDisponibles && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setVisibleDisponibles((prev) => prev + 30)}
+                                            className="w-full py-2.5 px-4 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                                        >
+                                            Mostrar más insumos completos ({disponibles.length - visibleDisponibles} restantes)
+                                        </button>
+                                    )}
+                                    </>
                                 ) : (
                                     <div className="p-6 rounded-xl border border-dashed border-slate-400 bg-black/5 text-center">
                                         <span className="text-sm font-bold theme-text-muted uppercase">Ningún material entregado al 100% aún.</span>

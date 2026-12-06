@@ -13,6 +13,7 @@ import { supabase } from '../../supabaseClient';
 import { isUnassignedErpBulkImport } from '../../hooks/useOrders';
 import NeutralAreaBacklogView from '../views/NeutralAreaBacklogView';
 import CDILogo from '../ui/CDILogo';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 const PlantPlannerModal = ({ 
     orders, 
@@ -131,16 +132,28 @@ const PlantPlannerModal = ({
 
     // Búsqueda y expansión de áreas/pedidos en la Matriz
     const [searchTerm, setSearchTerm] = useState('');
+    const debouncedSearchTerm = useDebouncedValue(searchTerm, 250);
     const [expandedAreas, setExpandedAreas] = useState({});
     const [expandedPedidos, setExpandedPedidos] = useState({});
 
     // Estados para la sección de Coordinación integrada
     const [coordSearchPedido, setCoordSearchPedido] = useState('');
+    const debouncedCoordSearchPedido = useDebouncedValue(coordSearchPedido, 250);
     const [coordSearchFecha, setCoordSearchFecha] = useState('');
     const [coordSortOrder, setCoordSortOrder] = useState('desc');
     const [showCoordForm, setShowCoordForm] = useState(false);
     const [showClientDropdown, setShowClientDropdown] = useState(false);
+    const [visibleUnstartedLimit, setVisibleUnstartedLimit] = useState(30);
+    const [visibleCoordLimit, setVisibleCoordLimit] = useState(30);
     const clientDropdownRef = useRef(null);
+
+    useEffect(() => {
+        setVisibleUnstartedLimit(30);
+    }, [debouncedSearchTerm, adminFilterType, minErpPedido]);
+
+    useEffect(() => {
+        setVisibleCoordLimit(30);
+    }, [debouncedCoordSearchPedido, coordSearchFecha, coordSortOrder]);
 
     // Cerrar dropdown de cliente al hacer clic fuera
     useEffect(() => {
@@ -155,40 +168,54 @@ const PlantPlannerModal = ({
 
     // Clientes únicos para autocompletar en Coordinación
     const uniqueClients = useMemo(() => {
+        if (isMinimized) return [];
         return Array.from(new Set((orders || []).map(o => o?.cliente).filter(Boolean))).sort();
-    }, [orders]);
+    }, [orders, isMinimized]);
 
     const filteredClients = useMemo(() => {
+        if (isMinimized) return [];
         if (!inputManualCliente) return uniqueClients.slice(0, 8);
         return uniqueClients
             .filter(c => c.toLowerCase().includes(inputManualCliente.toLowerCase()))
             .slice(0, 8);
-    }, [uniqueClients, inputManualCliente]);
+    }, [uniqueClients, inputManualCliente, isMinimized]);
 
-    // Matriz de planta calculada con filtros estrictos y áreas desacopladas
+    // Matriz de planta calculada con filtros estrictos (suspendida al minimizar)
     const plantMatrix = useMemo(() => {
+        if (isMinimized) return [];
         return calculatePlantMatrix(orders || [], inventoryReservations);
-    }, [orders, inventoryReservations]);
+    }, [orders, inventoryReservations, isMinimized]);
 
-    // Cálculo de Pedidos en Área Administrativa / Sin Movimiento en Planta (Desde #minErpPedido, por defecto 64000)
+    // Cálculo de Pedidos en Área Administrativa / Sin Movimiento en Planta (suspendido al minimizar)
     const unstartedErpSummary = useMemo(() => {
+        if (isMinimized) {
+            return {
+                pedidos: [],
+                totalPedidosSinMovimiento: 0,
+                totalPedidosCompletamenteSinTocar: 0,
+                totalPedidosParcialmenteIniciados: 0,
+                totalItemsSinMovimiento: 0,
+                pedidosConSinStock: 0
+            };
+        }
         return calculateUnstartedErpOrders(
             erpRibisoftRows,
             orders || [],
             minErpPedido,
             inventoryReservations
         );
-    }, [erpRibisoftRows, orders, minErpPedido, inventoryReservations]);
+    }, [erpRibisoftRows, orders, minErpPedido, inventoryReservations, isMinimized]);
 
     const filteredUnstartedPedidos = useMemo(() => {
+        if (isMinimized) return [];
         let list = unstartedErpSummary.pedidos || [];
         if (adminFilterType === 'SIN_TOCAR') {
             list = list.filter(p => p.isCompletelyUntouched);
         } else if (adminFilterType === 'PARCIALES') {
             list = list.filter(p => !p.isCompletelyUntouched);
         }
-        if (searchTerm.trim()) {
-            const q = searchTerm.trim().toLowerCase();
+        if (debouncedSearchTerm.trim()) {
+            const q = debouncedSearchTerm.trim().toLowerCase();
             list = list.filter(p =>
                 p.pedidoNum.toLowerCase().includes(q) ||
                 (p.cliente && p.cliente.toLowerCase().includes(q)) ||
@@ -197,23 +224,25 @@ const PlantPlannerModal = ({
             );
         }
         return list;
-    }, [unstartedErpSummary, adminFilterType, searchTerm]);
+    }, [unstartedErpSummary, adminFilterType, debouncedSearchTerm, isMinimized]);
 
     const toggleAdminPedido = (pedidoNum) => {
         setExpandedAdminPedidos(prev => ({ ...prev, [pedidoNum]: !prev[pedidoNum] }));
     };
 
     const filteredMatrix = useMemo(() => {
-        if (!searchTerm) return plantMatrix;
+        if (isMinimized) return [];
+        if (!debouncedSearchTerm) return plantMatrix;
         
+        const q = debouncedSearchTerm.toLowerCase();
         const result = [];
         plantMatrix.forEach(area => {
             const filteredPedidos = area.pedidos.filter(group => {
-                return group.pedidoNum.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                       group.cliente.toLowerCase().includes(searchTerm.toLowerCase());
+                return group.pedidoNum.toLowerCase().includes(q) || 
+                       group.cliente.toLowerCase().includes(q);
             });
 
-            if (filteredPedidos.length > 0 || area.areaName.toLowerCase().includes(searchTerm.toLowerCase())) {
+            if (filteredPedidos.length > 0 || area.areaName.toLowerCase().includes(q)) {
                 result.push({
                     ...area,
                     pedidos: filteredPedidos.length > 0 ? filteredPedidos : area.pedidos
@@ -221,15 +250,17 @@ const PlantPlannerModal = ({
             }
         });
         return result;
-    }, [plantMatrix, searchTerm]);
+    }, [plantMatrix, debouncedSearchTerm, isMinimized]);
 
     // Alertas filtradas y ordenadas para la pestaña de Coordinación
     const filteredCoordAlerts = useMemo(() => {
+        if (isMinimized) return [];
         let list = [...coordinationAlerts];
-        if (coordSearchPedido) {
+        if (debouncedCoordSearchPedido) {
+            const q = debouncedCoordSearchPedido.toLowerCase();
             list = list.filter(a => 
-                (a.pedidoNum || '').toLowerCase().includes(coordSearchPedido.toLowerCase()) ||
-                (a.cliente || '').toLowerCase().includes(coordSearchPedido.toLowerCase())
+                (a.pedidoNum || '').toLowerCase().includes(q) ||
+                (a.cliente || '').toLowerCase().includes(q)
             );
         }
         if (coordSearchFecha) {
@@ -241,7 +272,7 @@ const PlantPlannerModal = ({
             return coordSortOrder === 'asc' ? dateA - dateB : dateB - dateA;
         });
         return list;
-    }, [coordinationAlerts, coordSearchPedido, coordSearchFecha, coordSortOrder]);
+    }, [coordinationAlerts, debouncedCoordSearchPedido, coordSearchFecha, coordSortOrder, isMinimized]);
 
     const toggleArea = (areaName) => {
         setExpandedAreas(prev => ({ ...prev, [areaName]: !prev[areaName] }));
@@ -287,19 +318,24 @@ const PlantPlannerModal = ({
         }
     };
 
+    if (isMinimized) {
+        return (
+            <MinimizedWindowDock
+                isMinimized={true}
+                title="Planificador de Planta"
+                subtitle="Control Estratégico y Mapa de Áreas"
+                icon={LayoutGrid}
+                accentClass="bg-indigo-600 text-white"
+                onRestore={() => setIsMinimized(false)}
+                onClose={() => setShowPlantPlannerModal(false)}
+            />
+        );
+    }
+
     return (
         <>
-        <MinimizedWindowDock
-            isMinimized={isMinimized}
-            title="Planificador de Planta"
-            subtitle="Control Estratégico y Mapa de Áreas"
-            icon={LayoutGrid}
-            accentClass="bg-indigo-600 text-white"
-            onRestore={() => setIsMinimized(false)}
-            onClose={() => setShowPlantPlannerModal(false)}
-        />
-        <div className={`${isMinimized ? 'hidden' : 'fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-[2px] animate-in fade-in duration-200'} ${isMaximized ? 'p-0' : 'p-2 md:p-4'}`}>
-            <div className={`bg-[#F4F5F7] dark:bg-[#0B1120] flex flex-col overflow-hidden border border-slate-200 dark:border-slate-800 relative transition-all duration-200 ${isMaximized ? 'w-screen h-screen rounded-none' : 'w-[90vw] h-[85vh] rounded-2xl shadow-xl'}`}>
+        <div className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 animate-in fade-in duration-150 ${isMaximized ? 'p-0' : 'p-2 md:p-4'}`}>
+            <div className={`bg-[#F4F5F7] dark:bg-[#0B1120] flex flex-col overflow-hidden border border-slate-200 dark:border-slate-800 relative ${isMaximized ? 'w-screen h-screen rounded-none' : 'w-[90vw] h-[85vh] rounded-2xl shadow-xl'}`}>
                 
                 {/* BOTÓN FLOTANTE LATERAL IZQUIERDO: VER INDICADORES (DIRECTIVA 2) */}
                 <button 
@@ -422,7 +458,7 @@ const PlantPlannerModal = ({
                                     className="p-3.5 md:p-4 bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-transparent flex flex-wrap items-center justify-between gap-4 cursor-pointer select-none"
                                 >
                                     <div className="flex items-center gap-3">
-                                        <div className="w-3.5 h-3.5 rounded-full bg-amber-500 shadow-[0_0_10px_rgba(245,158,11,0.8)] animate-pulse"></div>
+                                        <div className="w-3.5 h-3.5 rounded-full bg-amber-500"></div>
                                         <div>
                                             <div className="flex items-center gap-2 flex-wrap">
                                                 <h3 className="font-black text-sm md:text-base uppercase tracking-wider text-amber-700 dark:text-amber-400">
@@ -555,7 +591,7 @@ const PlantPlannerModal = ({
                                             </div>
                                         ) : (
                                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 max-h-[55vh] overflow-y-auto pr-1 custom-scrollbar">
-                                                {filteredUnstartedPedidos.map((ped) => {
+                                                {filteredUnstartedPedidos.slice(0, visibleUnstartedLimit).map((ped) => {
                                                     const isPedExpanded = expandedAdminPedidos[ped.pedidoNum];
                                                     return (
                                                         <div
@@ -699,6 +735,17 @@ const PlantPlannerModal = ({
                                                         </div>
                                                     );
                                                 })}
+                                                {filteredUnstartedPedidos.length > visibleUnstartedLimit && (
+                                                    <div className="col-span-full pt-2 flex justify-center">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setVisibleUnstartedLimit((prev) => prev + 30)}
+                                                            className="px-5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-800 dark:text-amber-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                                                        >
+                                                            Cargar más pedidos sin movimiento ({filteredUnstartedPedidos.length - visibleUnstartedLimit} restantes)
+                                                        </button>
+                                                    </div>
+                                                )}
                                             </div>
                                         )}
                                     </div>
@@ -1168,7 +1215,7 @@ const PlantPlannerModal = ({
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-                                {filteredCoordAlerts.map(alertItem => {
+                                {filteredCoordAlerts.slice(0, visibleCoordLimit).map(alertItem => {
                                     const daysLeft = getDaysLeft(alertItem.fechaEntrega);
                                     return (
                                         <div key={alertItem.id} className="bg-white dark:bg-slate-900 p-4 rounded-2xl border theme-border shadow-sm flex flex-col justify-between hover:border-orange-500/50 transition-all">
@@ -1221,6 +1268,18 @@ const PlantPlannerModal = ({
                                         </div>
                                     );
                                 })}
+
+                                {filteredCoordAlerts.length > visibleCoordLimit && (
+                                    <div className="col-span-full pt-2 flex justify-center">
+                                        <button
+                                            type="button"
+                                            onClick={() => setVisibleCoordLimit((prev) => prev + 30)}
+                                            className="px-5 py-2.5 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/40 text-orange-700 dark:text-orange-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                                        >
+                                            Cargar más alertas ({filteredCoordAlerts.length - visibleCoordLimit} restantes)
+                                        </button>
+                                    </div>
+                                )}
 
                                 {filteredCoordAlerts.length === 0 && (
                                     <div className="col-span-full text-center py-16 opacity-60">

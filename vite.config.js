@@ -65,6 +65,7 @@ export default defineConfig(({ mode }) => {
         navigateFallback: null,
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,ico,png,svg}'],
+        globIgnores: ['**/pwa-screenshot-*.png'],
         navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
           {
@@ -78,16 +79,19 @@ export default defineConfig(({ mode }) => {
         ]
       },
       manifest: {
+        id: '/',
         name: 'CDI EXHIBICIONES',
         short_name: 'CDI EXHIBICIONES',
-        description: 'Aplicación de Control de Inventario y MRP',
+        description: 'Sistema de Control de Producción, Trazabilidad y Colorimetría CDI Exhibiciones',
         theme_color: '#1E293B',
         background_color: '#0B1120',
         display: 'standalone',
+        orientation: 'any',
         start_url: '/',
+        scope: '/',
         icons: [
           {
-            src: '/pwa-icon-512.png',
+            src: '/pwa-icon-192.png',
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any'
@@ -96,7 +100,29 @@ export default defineConfig(({ mode }) => {
             src: '/pwa-icon-512.png',
             sizes: '512x512',
             type: 'image/png',
-            purpose: 'any maskable'
+            purpose: 'any'
+          },
+          {
+            src: '/pwa-icon-maskable-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable'
+          }
+        ],
+        screenshots: [
+          {
+            src: '/pwa-screenshot-wide.png',
+            sizes: '1280x720',
+            type: 'image/png',
+            form_factor: 'wide',
+            label: 'Panel de Control de Producción y Trazabilidad CDI Exhibiciones'
+          },
+          {
+            src: '/pwa-screenshot-narrow.png',
+            sizes: '720x1280',
+            type: 'image/png',
+            form_factor: 'narrow',
+            label: 'Control Móvil de Planta, Empaque y Escáner QR CDI Exhibiciones'
           }
         ]
       }

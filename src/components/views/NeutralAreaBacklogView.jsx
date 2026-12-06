@@ -37,6 +37,7 @@ import {
   isTargetBacklogDeliveryDate,
   parseCommercialDeliveryDate
 } from '../../services/neutralBacklogSyncService';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 const MONTH_NAMES = [
   { num: 1, name: 'Enero', short: 'Ene' },
@@ -289,6 +290,10 @@ export default function NeutralAreaBacklogView() {
   const [customDeliveryDatesMap, setCustomDeliveryDatesMap] = useState({});
   const hasSyncedDecMapRef = useRef(false);
   const [backlogSearch, setBacklogSearch] = useState('');
+  const debouncedBacklogSearch = useDebouncedValue(backlogSearch, 250);
+  const [visibleOrdersLimit, setVisibleOrdersLimit] = useState(24);
+  const [expandedItemsLimits, setExpandedItemsLimits] = useState({});
+  const [visibleStampIds, setVisibleStampIds] = useState({});
 
   // 3 Modos de filtrado por fecha/origen:
   // 'GENERACION' -> Fecha de Generación
@@ -401,14 +406,31 @@ export default function NeutralAreaBacklogView() {
               const entries = Array.from(pendingPedUpdates.entries());
               for (let i = 0; i < entries.length; i += 10) {
                 const slice = entries.slice(i, i + 10);
-                await Promise.all(
-                  slice.map(([pedSin, isoTs]) =>
-                    supabase
-                      .from('ribisoft_pedidos')
-                      .update({ fecha_asigna: isoTs })
-                      .eq('PedidoSIN', pedSin)
-                  )
-                ).catch(() => {});
+                try {
+                  const results = await Promise.all(
+                    slice.map(([pedSin, isoTs]) =>
+                      supabase
+                        .from('ribisoft_pedidos')
+                        .update({ fecha_asigna: isoTs })
+                        .eq('PedidoSIN', pedSin)
+                    )
+                  );
+                  const firstErr = results.find((r) => r?.error)?.error;
+                  if (firstErr) {
+                    console.warn('Aviso actualizando fecha_asigna en ribisoft_pedidos:', {
+                      code: firstErr.code || null,
+                      message: firstErr.message || String(firstErr),
+                      details: firstErr.details || null,
+                      hint: firstErr.hint || null
+                    });
+                    if (Number(firstErr.status || firstErr.statusCode || 0) >= 400 && Number(firstErr.status || firstErr.statusCode || 0) < 500) {
+                      break;
+                    }
+                  }
+                } catch (updateErr) {
+                  console.warn('Excepción actualizando fecha_asigna en ribisoft_pedidos:', updateErr);
+                  break;
+                }
               }
             }
           }
@@ -449,20 +471,52 @@ export default function NeutralAreaBacklogView() {
       }
     };
 
+    let ribiChannel = null;
+
+    const cleanupRibiChannel = () => {
+      if (ribiChannel) {
+        supabase.removeChannel(ribiChannel);
+        ribiChannel = null;
+      }
+    };
+
+    const setupRibiChannel = () => {
+      cleanupRibiChannel();
+      ribiChannel = supabase
+        .channel('consulta-general-ribi-realtime')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'ribisoft_pedidos' }, handleRibiRealtimePayload)
+        .subscribe();
+    };
+
+    setupRibiChannel();
+
+    const handlePageShow = (event) => {
+      if (!isMounted) return;
+      if (event?.persisted) {
+        setupRibiChannel();
+        loadRibisoftPedidos(true);
+      }
+    };
+
+    const handlePageHide = (event) => {
+      if (event?.persisted) {
+        cleanupRibiChannel();
+      }
+    };
+
     if (typeof window !== 'undefined') {
       window.addEventListener('cdi-erp-synced', handleErpSynced);
+      window.addEventListener('pageshow', handlePageShow);
+      window.addEventListener('pagehide', handlePageHide);
     }
-
-    const ribiChannel = supabase
-      .channel('consulta-general-ribi-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'ribisoft_pedidos' }, handleRibiRealtimePayload)
-      .subscribe();
 
     return () => {
       isMounted = false;
-      supabase.removeChannel(ribiChannel);
+      cleanupRibiChannel();
       if (typeof window !== 'undefined') {
         window.removeEventListener('cdi-erp-synced', handleErpSynced);
+        window.removeEventListener('pageshow', handlePageShow);
+        window.removeEventListener('pagehide', handlePageHide);
       }
     };
   }, []);
@@ -955,9 +1009,23 @@ export default function NeutralAreaBacklogView() {
     return Array.from(weekMap.values()).sort((a, b) => a.weekNum - b.weekNum);
   }, [modeScopedItems, filterMode, selectedYear, selectedMonth]);
 
+  // Resetear límite visual de pedidos cuando cambien filtros o búsqueda
+  useEffect(() => {
+    setVisibleOrdersLimit(24);
+  }, [
+    debouncedBacklogSearch,
+    globalSearchTerm,
+    globalClientFilter,
+    stageFilter,
+    selectedMonth,
+    selectedWeek,
+    selectedYear,
+    filterMode
+  ]);
+
   // Filtrado completo por buscador, cliente, año, mes, semana y modo
   const filteredItems = useMemo(() => {
-    const qLocal = backlogSearch.trim().toLowerCase();
+    const qLocal = debouncedBacklogSearch.trim().toLowerCase();
     const qGlobal = (globalSearchTerm || '').trim().toLowerCase();
     const clientUpper =
       globalClientFilter && globalClientFilter !== 'Todos'
@@ -1007,7 +1075,7 @@ export default function NeutralAreaBacklogView() {
     });
   }, [
     modeScopedItems,
-    backlogSearch,
+    debouncedBacklogSearch,
     globalSearchTerm,
     globalClientFilter,
     selectedMonth,
@@ -1484,8 +1552,9 @@ export default function NeutralAreaBacklogView() {
         {/* CUADRÍCULA DE ÍTEMS, ÁREAS ACTUALES, TRAZABILIDAD Y ESTAMPILLAS QR PARA SOLIDWORKS */}
         {isExpanded && (
           <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 bg-black/5 dark:bg-black/20">
-            {group.items.map((item) => {
+            {group.items.slice(0, expandedItemsLimits[group.pedidoNum] || 20).map((item) => {
               const isCopied = copiedId === item.id;
+              const isStampVisible = Boolean(visibleStampIds[item.id]);
               const isLaggingItem = group.hasLaggingDesignItems && item.stage !== 'PRODUCCION';
 
               const itemStageMap = {
@@ -1591,7 +1660,19 @@ export default function NeutralAreaBacklogView() {
                     <div className="text-[10px] font-black uppercase tracking-wider theme-text-muted">
                       Estampilla SolidWorks (220×96 px • Nivel H)
                     </div>
-                    <SolidWorksStampPreview product={item} />
+                    {isStampVisible ? (
+                      <SolidWorksStampPreview product={item} />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVisibleStampIds((prev) => ({ ...prev, [item.id]: true }))
+                        }
+                        className="w-full py-2 px-3 rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-base)] hover:bg-black/5 dark:hover:bg-white/5 text-[11px] font-black uppercase theme-text-main cursor-pointer transition-colors"
+                      >
+                        Ver Vista Previa Estampilla QR
+                      </button>
+                    )}
 
                     <div className="grid grid-cols-2 gap-1.5 w-full pt-1">
                       <button
@@ -1634,6 +1715,22 @@ export default function NeutralAreaBacklogView() {
                 </div>
               );
             })}
+            {group.items.length > (expandedItemsLimits[group.pedidoNum] || 20) && (
+              <div className="col-span-full flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedItemsLimits((prev) => ({
+                      ...prev,
+                      [group.pedidoNum]: (prev[group.pedidoNum] || 20) + 20
+                    }))
+                  }
+                  className="px-5 py-2.5 rounded-xl bg-[var(--color-surface)] hover:brightness-95 border border-[var(--color-border)] text-xs font-black uppercase theme-text-main cursor-pointer transition-colors shadow-xs"
+                >
+                  Mostrar más ítems de este pedido ({group.items.length - (expandedItemsLimits[group.pedidoNum] || 20)} restantes)
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -2043,48 +2140,82 @@ export default function NeutralAreaBacklogView() {
         </div>
       ) : selectedMonth !== 'TODOS' ? (
         <div className="space-y-6">
-          {weeklySections.map((sec) => (
-            <div key={`week_sec_${sec.key}`} className="space-y-3">
-              {/* CABECERA AUTOMÁTICA DE LA SEMANA */}
-              <div className="theme-bg-card border-2 border-[var(--color-primary)]/40 rounded-2xl px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="p-2 rounded-xl bg-[var(--color-primary)] text-[var(--color-surface)] shadow-sm shrink-0">
-                    <Calendar size={18} />
+          {(() => {
+            let remainingBudget = visibleOrdersLimit;
+            return weeklySections.map((sec) => {
+              if (remainingBudget <= 0) return null;
+              const sliceCount = Math.min(sec.pedidos.length, remainingBudget);
+              remainingBudget -= sliceCount;
+              const visibleSectionPedidos = sec.pedidos.slice(0, sliceCount);
+              return (
+                <div key={`week_sec_${sec.key}`} className="space-y-3">
+                  {/* CABECERA AUTOMÁTICA DE LA SEMANA */}
+                  <div className="theme-bg-card border-2 border-[var(--color-primary)]/40 rounded-2xl px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 rounded-xl bg-[var(--color-primary)] text-[var(--color-surface)] shadow-sm shrink-0">
+                        <Calendar size={18} />
+                      </div>
+                      <div>
+                        <h3 className="text-sm sm:text-base font-black uppercase tracking-wide theme-text-main">
+                          {sec.fullTitle}
+                        </h3>
+                        {sec.rangeLabel && (
+                          <p className="text-xs font-bold theme-text-muted">
+                            {sec.rangeLabel}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-black uppercase">
+                      <span className="px-3 py-1 rounded-xl bg-[var(--color-primary)]/15 text-[var(--color-primary)] border border-[var(--color-primary)]/30">
+                        {sec.pedidos.length} Pedido(s)
+                      </span>
+                      <span className="px-3 py-1 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                        {sec.itemsCount} Ítem(s)
+                      </span>
+                      <span className="px-3 py-1 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                        {sec.unitsCount} Unidades
+                      </span>
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="text-sm sm:text-base font-black uppercase tracking-wide theme-text-main">
-                      {sec.fullTitle}
-                    </h3>
-                    {sec.rangeLabel && (
-                      <p className="text-xs font-bold theme-text-muted">
-                        {sec.rangeLabel}
-                      </p>
-                    )}
+
+                  <div className={pedidosGridClass}>
+                    {visibleSectionPedidos.map(renderPedidoCard)}
                   </div>
                 </div>
+              );
+            });
+          })()}
 
-                <div className="flex flex-wrap items-center gap-2 text-xs font-black uppercase">
-                  <span className="px-3 py-1 rounded-xl bg-[var(--color-primary)]/15 text-[var(--color-primary)] border border-[var(--color-primary)]/30">
-                    {sec.pedidos.length} Pedido(s)
-                  </span>
-                  <span className="px-3 py-1 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                    {sec.itemsCount} Ítem(s)
-                  </span>
-                  <span className="px-3 py-1 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                    {sec.unitsCount} Unidades
-                  </span>
-                </div>
-              </div>
-
-              <div className={pedidosGridClass}>
-                {sec.pedidos.map(renderPedidoCard)}
-              </div>
+          {groupedPedidos.length > visibleOrdersLimit && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleOrdersLimit((prev) => prev + 24)}
+                className="px-6 py-3 rounded-xl theme-bg-card border-2 border-[var(--color-primary)]/40 hover:border-[var(--color-primary)] font-black text-xs sm:text-sm uppercase theme-text-main cursor-pointer transition-colors shadow-sm"
+              >
+                Cargar más pedidos ({groupedPedidos.length - visibleOrdersLimit} restantes)
+              </button>
             </div>
-          ))}
+          )}
         </div>
       ) : (
-        <div className={pedidosGridClass}>
-          {groupedPedidos.map(renderPedidoCard)}
+        <div className="space-y-6">
+          <div className={pedidosGridClass}>
+            {groupedPedidos.slice(0, visibleOrdersLimit).map(renderPedidoCard)}
+          </div>
+          {groupedPedidos.length > visibleOrdersLimit && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleOrdersLimit((prev) => prev + 24)}
+                className="px-6 py-3 rounded-xl theme-bg-card border-2 border-[var(--color-primary)]/40 hover:border-[var(--color-primary)] font-black text-xs sm:text-sm uppercase theme-text-main cursor-pointer transition-colors shadow-sm"
+              >
+                Cargar más pedidos ({groupedPedidos.length - visibleOrdersLimit} restantes)
+              </button>
+            </div>
+          )}
         </div>
       )}
 

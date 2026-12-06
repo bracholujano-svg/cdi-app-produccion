@@ -201,13 +201,13 @@ const LoginScreen = () => {
         />
         {/* Pie corporativo discreto en esquina inferior */}
         <div className="absolute bottom-4 left-6 right-6 z-30 flex items-center justify-between text-xs text-white/90 pointer-events-none">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0F172A]/75 backdrop-blur-xs border border-[#D4AF37]/40">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0F172A]/95 border border-[#D4AF37]/40">
             <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37]" />
             <span className="font-semibold tracking-wider uppercase text-[11px]">
               CDI EXHIBICIONES · Sistema de Control Industrial
             </span>
           </div>
-          <span className="hidden xl:inline-block px-2.5 py-1 rounded-md bg-[#0F172A]/70 backdrop-blur-xs border border-white/10 font-mono tabular-nums text-[11px] text-[#D4AF37]">
+          <span className="hidden xl:inline-block px-2.5 py-1 rounded-md bg-[#0F172A]/95 border border-white/10 font-mono tabular-nums text-[11px] text-[#D4AF37]">
             @cdiexhibiciones.co
           </span>
         </div>

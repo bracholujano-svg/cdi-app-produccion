@@ -186,7 +186,7 @@ const OrderHistoryModal = ({ order, allOrders, onClose }) => {
     });
 
     return (
-        <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center z-[150] p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 bg-slate-900/75 flex items-center justify-center z-[150] p-4 animate-in fade-in duration-150">
             <div className="bg-white dark:bg-[#111827] w-full max-w-4xl max-h-[90vh] rounded-2xl shadow-xl flex flex-col border border-slate-200 dark:border-slate-800 overflow-hidden">
                 {/* Cabecera */}
                 <div className="px-6 py-4 border-b border-[#D4AF37]/30 bg-[#1E293B] text-white flex justify-between items-center relative shrink-0">

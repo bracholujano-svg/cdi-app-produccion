@@ -267,7 +267,7 @@ export const LABEL_PAGE_PRESETS = [
  * Componente SVG vectorial de alta nitidez para Códigos QR de Planta CDI.
  * Soporta nivel de corrección de errores configurable (ej. level="H" para planos en planta).
  */
-export const ColorQRCodeSVG = ({
+export const ColorQRCodeSVG = React.memo(({
   value,
   payload,
   size = 116,
@@ -314,7 +314,7 @@ export const ColorQRCodeSVG = ({
       )}
     </svg>
   );
-};
+});
 
 /**
  * Construye el payload web directo y determinístico del Código QR de trazabilidad para planos (SolidWorks):
@@ -561,7 +561,7 @@ export const downloadBlueprintQrPng = (product = {}) => {
 /**
  * Vista previa fiel 1:1 (220x96px) de la estampilla de SolidWorks renderizada sobre <canvas>
  */
-export const SolidWorksStampPreview = ({ product, className = '' }) => {
+export const SolidWorksStampPreview = React.memo(({ product, className = '' }) => {
   const canvasRef = React.useRef(null);
 
   React.useEffect(() => {
@@ -594,7 +594,7 @@ export const SolidWorksStampPreview = ({ product, className = '' }) => {
       className={`bg-white shadow-sm rounded-sm shrink-0 ${className}`}
     />
   );
-};
+});
 
 /**
  * Determina de forma unificada si un producto se encuentra activamente "EN PROCESO / TRABAJANDO"

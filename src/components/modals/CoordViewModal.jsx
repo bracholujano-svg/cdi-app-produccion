@@ -32,7 +32,7 @@ export default function CoordViewModal({ deleteAlert }) {
     });
 
     return (
-        <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[110] flex items-center justify-center p-0 md:p-4">
+        <div className="fixed inset-0 bg-slate-900/75 z-[110] flex items-center justify-center p-0 md:p-4">
             <div className="bg-white dark:bg-[#111827] w-full h-full md:max-w-5xl md:h-auto md:max-h-[85vh] md:rounded-2xl overflow-hidden flex flex-col shadow-xl border border-slate-200 dark:border-slate-800">
                 <div className="px-5 py-4 bg-[#1E293B] text-white border-b border-[#D4AF37]/30 flex justify-between items-center shrink-0 z-10">
                     <div className="flex items-center gap-3.5">

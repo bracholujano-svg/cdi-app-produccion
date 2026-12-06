@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { safeStorage, safeSessionStorage } from '../utils/helpers';
 import { resolveTrustedUserRole } from '../utils/security';
 import { useSupabaseData } from '../hooks/useSupabaseData';
@@ -14,7 +14,9 @@ export const AppContextProvider = ({ children }) => {
     orders, setOrders,
     coordinationAlerts, setCoordinationAlerts,
     packingLists, setPackingLists,
-    syncOrderToSupabase, syncAlertToSupabase, syncPackingListToSupabase,
+    syncOrderToSupabase, syncOrdersBatchToSupabase,
+    syncAlertToSupabase, syncAlertsBatchToSupabase,
+    syncPackingListToSupabase, syncPackingListsBatchToSupabase,
     syncNowDelta, isSyncingOrders, realtimeStatus
   } = useOrders();
   const triggerManualDeltaSync = useCallback(async () => {
@@ -63,9 +65,11 @@ export const AppContextProvider = ({ children }) => {
   useEffect(() => {
     if (!supervisorProfile) return;
     const IDLE_TIMEOUT_MS = 45 * 60 * 1000;
+    const THROTTLE_MS = 5000;
     let idleTimer = null;
+    let lastResetTs = 0;
 
-    const resetIdleTimer = () => {
+    const scheduleIdleTimer = () => {
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(async () => {
         await supabase.auth.signOut().catch(() => {});
@@ -74,9 +78,17 @@ export const AppContextProvider = ({ children }) => {
       }, IDLE_TIMEOUT_MS);
     };
 
+    const resetIdleTimer = () => {
+      const now = Date.now();
+      if (now - lastResetTs < THROTTLE_MS) return;
+      lastResetTs = now;
+      scheduleIdleTimer();
+    };
+
     const activityEvents = ['mousedown', 'keydown', 'touchstart', 'scroll'];
     activityEvents.forEach((evt) => window.addEventListener(evt, resetIdleTimer, { passive: true }));
-    resetIdleTimer();
+    lastResetTs = Date.now();
+    scheduleIdleTimer();
 
     return () => {
       if (idleTimer) clearTimeout(idleTimer);
@@ -89,11 +101,23 @@ export const AppContextProvider = ({ children }) => {
   const [selectedBulkOrders, setSelectedBulkOrders] = useState([]);
   const [showBulkModal, setShowBulkModal] = useState(false);
 
-  // Mantener `selectedOrder` actualizado en tiempo real cuando `orders` cambie desde otro computador
+  // Mantener `selectedOrder` actualizado en tiempo real cuando `orders` cambie sin serializar fotos Base64 con JSON.stringify
   useEffect(() => {
     if (!selectedOrder?.id || !Array.isArray(orders)) return;
     const latestMatch = orders.find((o) => o && o.id === selectedOrder.id);
-    if (latestMatch && JSON.stringify(latestMatch) !== JSON.stringify(selectedOrder)) {
+    if (!latestMatch || latestMatch === selectedOrder) return;
+    const hasChanged =
+      latestMatch.updated_at !== selectedOrder.updated_at ||
+      latestMatch.areaActual !== selectedOrder.areaActual ||
+      latestMatch.estadoInterno !== selectedOrder.estadoInterno ||
+      latestMatch.estado !== selectedOrder.estado ||
+      latestMatch.isTerminado !== selectedOrder.isTerminado ||
+      latestMatch.transferenciaPendiente !== selectedOrder.transferenciaPendiente ||
+      (latestMatch.historial?.length || 0) !== (selectedOrder.historial?.length || 0) ||
+      (latestMatch.bitacoraTurnos?.length || 0) !== (selectedOrder.bitacoraTurnos?.length || 0) ||
+      (latestMatch.bitacoraCalidad?.length || 0) !== (selectedOrder.bitacoraCalidad?.length || 0) ||
+      (latestMatch.insumosMateriasPrimas?.length || 0) !== (selectedOrder.insumosMateriasPrimas?.length || 0);
+    if (hasChanged) {
       setSelectedOrder(latestMatch);
     }
   }, [orders, selectedOrder]);
@@ -151,17 +175,17 @@ export const AppContextProvider = ({ children }) => {
   const [showQRScannerModal, setShowQRScannerModal] = useState(false);
   const [scannedQrTarget, setScannedQrTarget] = useState(null);
 
-  const openDispatchModal = (ordersToDispatch) => {
+  const openDispatchModal = useCallback((ordersToDispatch) => {
     if (!ordersToDispatch) return;
     const list = Array.isArray(ordersToDispatch) ? ordersToDispatch : [ordersToDispatch];
     setDispatchOrders(list);
     setShowDispatchModal(true);
-  };
+  }, []);
 
-  const closeDispatchModal = () => {
+  const closeDispatchModal = useCallback(() => {
     setShowDispatchModal(false);
     setDispatchOrders([]);
-  };
+  }, []);
   
   const [dashboardTab, setDashboardTab] = useState('resumen');
   const [showReportConfigModal, setShowReportConfigModal] = useState(false);
@@ -245,11 +269,14 @@ export const AppContextProvider = ({ children }) => {
   const [repSupervisor, setRepSupervisor] = useState("");
   const [generatedReportData, setGeneratedReportData] = useState([]);
 
-  // Agrupamos el estado
-  const contextValue = {
+  // Agrupamos y memorizamos el estado global para evitar re-renders innecesarios en todo el árbol
+  const contextValue = useMemo(() => ({
     supabase,
     supabaseData,
-    orders, setOrders, coordinationAlerts, setCoordinationAlerts, packingLists, setPackingLists, syncOrderToSupabase, syncAlertToSupabase, syncPackingListToSupabase,
+    orders, setOrders, coordinationAlerts, setCoordinationAlerts, packingLists, setPackingLists,
+    syncOrderToSupabase, syncOrdersBatchToSupabase,
+    syncAlertToSupabase, syncAlertsBatchToSupabase,
+    syncPackingListToSupabase, syncPackingListsBatchToSupabase,
     inventoryReservations,
     showMaterialsAlertModal, setShowMaterialsAlertModal,
     activeAlertMaterials, setActiveAlertMaterials,
@@ -332,7 +359,31 @@ export const AppContextProvider = ({ children }) => {
     triggerManualDeltaSync,
     isSyncingOrders,
     realtimeStatus
-  };
+  }), [
+    supabaseData,
+    orders, setOrders, coordinationAlerts, setCoordinationAlerts, packingLists, setPackingLists,
+    syncOrderToSupabase, syncOrdersBatchToSupabase,
+    syncAlertToSupabase, syncAlertsBatchToSupabase,
+    syncPackingListToSupabase, syncPackingListsBatchToSupabase,
+    inventoryReservations,
+    showMaterialsAlertModal, activeAlertMaterials,
+    supervisorProfile, selectedGroupPedido, selectedOrder, selectedBulkOrders, showBulkModal,
+    areaFilter, viewFilter, currentPage, gridColumns,
+    isSidebarOpen, showAddModal, showRecetarioModal, showEtpSupervisorModal, showTVMonitor, recetarioMaximized,
+    showCoordinationModal, showCoordViewModal, showDashboardModal, showReceptionModal, showDossierModal,
+    showPlantPlannerModal, showPackingListsModal, showQualityModal, dashboardTab,
+    showReportConfigModal, showReportPreviewModal, isRegistering, authError, appTheme, isDarkMode, savedLogins,
+    openSection, showHistoryPlanta, showHistoryCalidad, showHistoryEntrega,
+    tempTransferAreas, tempAssignedPersonnel, tempTransferDate, transferNota, transferPhoto, tempIsPartial,
+    tempShiftActivity, tempOperario, shiftNoteText, tempPhoto,
+    calidadState, calidadInspector, calidadNota, calidadPhoto, isListening,
+    coordList, inputManualPedido, inputManualCliente, inputManualFecha, inputManualDetalle,
+    excelSearchPedido, excelSearchArticulo, excelSearchLoading, excelSearchError, excelSearchSuccess,
+    searchResults, showSearchSelector, duplicateError,
+    repDateStart, repTimeStart, repDateEnd, repTimeEnd, repSupervisor, generatedReportData,
+    showDispatchModal, dispatchOrders, openDispatchModal, closeDispatchModal,
+    showQRScannerModal, scannedQrTarget, triggerManualDeltaSync, isSyncingOrders, realtimeStatus
+  ]);
 
   return (
     <AppContext.Provider value={contextValue}>

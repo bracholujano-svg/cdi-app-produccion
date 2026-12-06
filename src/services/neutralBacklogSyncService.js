@@ -665,9 +665,23 @@ export const syncNov2026And2027OrdersToNeutralArea = async ({
       const chunkSize = 200;
       for (let i = 0; i < upsertsForProduccion.length; i += chunkSize) {
         const chunk = upsertsForProduccion.slice(i, i + chunkSize);
-        const { error } = await supabase.from('produccion_pedidos').upsert(chunk);
-        if (error) {
-          console.error('Error guardando lote en Área Neutra:', error);
+        try {
+          const { error } = await supabase
+            .from('produccion_pedidos')
+            .upsert(chunk, { onConflict: 'id' });
+          if (error) {
+            console.error('Error guardando lote en Área Neutra:', {
+              code: error.code || null,
+              message: error.message || String(error),
+              details: error.details || null,
+              hint: error.hint || null
+            });
+            const status = Number(error.status || error.statusCode || 0);
+            if (status >= 400 && status < 500) break;
+          }
+        } catch (chunkErr) {
+          console.error('Excepción guardando lote en Área Neutra:', chunkErr);
+          break;
         }
       }
     }

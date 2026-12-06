@@ -123,7 +123,7 @@ const OperarioPasoDos = ({ colorBorradorId, onClose, onGuardarExitoso }) => {
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center z-50 p-2 md:p-4">
+    <div className="fixed inset-0 bg-slate-900/75 flex items-center justify-center z-50 p-2 md:p-4">
       <div className="bg-white dark:bg-[#111827] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl w-full max-w-4xl overflow-hidden flex flex-col max-h-[90vh]">
         
         {/* Cabecera */}

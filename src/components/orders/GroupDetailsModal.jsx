@@ -1,22 +1,56 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Search, MapPin, Clock, Camera, ImageIcon, Mic, MicOff, History, ChevronUp, ChevronDown, UserCheck, ArrowRightLeft, MessageSquare, Download, AlertCircle, CheckCircle, Package, FileText, CheckSquare, Square, Zap, Truck, Printer, Copy, QrCode } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import { useAppStore } from '../../store/useAppStore';
 import { CONFIG_PROCESOS, AREAS_RECEPCION } from '../../utils/constants';
 import { printDispatchLabelsOrSheet, copyBlueprintQrToClipboard, downloadBlueprintQrPng } from '../../utils/colorQrHelper';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 const GroupDetailsModal = ({ activeGroupObj, handleImageUpload, addShiftNote, toggleMic, isListening, activeDictationTarget }) => {
   const [currentPage, setCurrentPage] = React.useState(1);
   const { orders, inventoryReservations, setActiveAlertMaterials, setShowMaterialsAlertModal, setShowDashboardModal, setSelectedGroupPedido, setSelectedOrder, selectedBulkOrders, setSelectedBulkOrders, setShowBulkModal, tempOperario, setTempOperario, tempShiftActivity, setTempShiftActivity, shiftNoteText, setShiftNoteText, tempPhoto, setTempPhoto, areaFilter, openDispatchModal } = useAppContext();
-  const { itemSearchTerm, setItemSearchTerm } = useAppStore();
-  
+  const itemSearchTerm = useAppStore(state => state.itemSearchTerm);
+  const setItemSearchTerm = useAppStore(state => state.setItemSearchTerm);
+
+  const [localItemSearch, setLocalItemSearch] = useState(itemSearchTerm || '');
+  const debouncedItemSearch = useDebouncedValue(localItemSearch, 250);
+
+  useEffect(() => {
+    setLocalItemSearch(itemSearchTerm || '');
+  }, [itemSearchTerm]);
+
+  useEffect(() => {
+    if (debouncedItemSearch !== (itemSearchTerm || '')) {
+      setItemSearchTerm(debouncedItemSearch);
+    }
+  }, [debouncedItemSearch, itemSearchTerm, setItemSearchTerm]);
+
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeGroupObj?.pedidoNum, itemSearchTerm]);
+  }, [activeGroupObj?.pedidoNum, debouncedItemSearch]);
+
+  // Pre-indexar por codArticulo dentro del pedido para evitar O(N*M) dentro del paginado
+  const familyDoneByCodMap = useMemo(() => {
+    const map = new Map();
+    if (!activeGroupObj?.pedidoNum || !Array.isArray(orders)) return map;
+    const pedNum = activeGroupObj.pedidoNum;
+    orders.forEach((o) => {
+      if (!o || o.pedidoNum !== pedNum) return;
+      const code = String(o.codArticulo || '');
+      const done =
+        o.areaActual === 'Despachos' ||
+        o.isTerminado ||
+        o.estadoInterno === 'DESPACHADO' ||
+        o.estado === 'ENTREGADO';
+      if (!map.has(code)) map.set(code, done);
+      else if (!done) map.set(code, false);
+    });
+    return map;
+  }, [orders, activeGroupObj?.pedidoNum]);
 
   const filteredProducts = useMemo(() => {
       if (!activeGroupObj || !activeGroupObj.products) return [];
-      const st = itemSearchTerm.toLowerCase().trim();
+      const st = debouncedItemSearch.toLowerCase().trim();
       
       let prods = activeGroupObj.products;
       if (areaFilter === 'Todas' || areaFilter === 'Administrador / Todos') {
@@ -41,7 +75,7 @@ const GroupDetailsModal = ({ activeGroupObj, handleImageUpload, addShiftNote, to
       return prods.filter(p => {
           return (p.codArticulo || "").toLowerCase().includes(st) || (p.nombre || "").toLowerCase().includes(st);
       });
-  }, [activeGroupObj, itemSearchTerm, areaFilter]);
+  }, [activeGroupObj, debouncedItemSearch, areaFilter]);
 
   const sortedProducts = useMemo(() => {
       return [...filteredProducts].sort((a, b) => {
@@ -143,8 +177,8 @@ const GroupDetailsModal = ({ activeGroupObj, handleImageUpload, addShiftNote, to
                         type="text" 
                         placeholder="🔍 Filtrar artículo o producto (Ej: 1234)..." 
                         className="w-full pl-9 pr-4 py-3 rounded-xl theme-bg-card font-bold text-base lg:text-lg outline-none border theme-border focus:ring-2 focus:ring-[var(--color-primary)] text-current"
-                        value={itemSearchTerm} 
-                        onChange={(e) => setItemSearchTerm(e.target.value)} 
+                        value={localItemSearch} 
+                        onChange={(e) => setLocalItemSearch(e.target.value)} 
                     />
                 </div>
             </div>
@@ -152,8 +186,7 @@ const GroupDetailsModal = ({ activeGroupObj, handleImageUpload, addShiftNote, to
             <div className="p-4 sm:p-6 overflow-y-auto flex-1 flex flex-col custom-scrollbar">
               <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
                 {paginatedProducts.map(p => {
-                  const allFamily = (orders || []).filter(o => o.pedidoNum === p.pedidoNum && o.codArticulo === p.codArticulo);
-                  const allFinishedOrDespacho = allFamily.length > 0 ? allFamily.every(o => o.areaActual === 'Despachos' || o.isTerminado || o.estadoInterno === 'DESPACHADO' || o.estado === 'ENTREGADO') : false;
+                  const allFinishedOrDespacho = familyDoneByCodMap.get(String(p.codArticulo || '')) === true;
                   
                   const transferEvents = (p.historial || []).filter(h => h.accion && (h.accion.toUpperCase().includes("ENTREGA") || h.accion.toUpperCase().includes("BIFURCACIÓN")));
                   const lastTransfer = transferEvents.length > 0 ? transferEvents[transferEvents.length - 1] : null;
@@ -209,7 +242,7 @@ const GroupDetailsModal = ({ activeGroupObj, handleImageUpload, addShiftNote, to
                             }}
                             className={`mt-2.5 w-full text-left px-2.5 py-2 rounded-xl font-black text-xs uppercase flex flex-col gap-1 border shadow-sm transition-all cursor-pointer ${
                               prodMatInfo.status === 'SIN_STOCK'
-                                ? 'animate-bg-pulse-red bg-red-500/20 text-red-900 dark:text-red-300 border-red-500/50 hover:bg-red-500/30'
+                                ? 'bg-red-500/20 text-red-900 dark:text-red-300 border-red-500/50 hover:bg-red-500/30'
                                 : prodMatInfo.status === 'PENDIENTE_ENTREGA'
                                 ? 'bg-amber-500/20 text-amber-900 dark:text-amber-300 border-amber-500/50 hover:bg-amber-500/30'
                                 : 'bg-emerald-500/15 text-emerald-900 dark:text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'

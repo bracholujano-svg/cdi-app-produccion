@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import localforage from 'localforage';
+import CryptoJS from 'crypto-js';
 import { supabase } from '../supabaseClient';
 import { deepSanitize, formatSafeErrorMessage } from '../utils/security';
 import { sanitizeOrderPayload, sanitizeAlertPayload } from '../utils/inputSecurity';
@@ -7,13 +8,127 @@ import { sanitizeOrderPayload, sanitizeAlertPayload } from '../utils/inputSecuri
 const ORDERS_CACHE_KEY = 'cdi_orders_cache_v2';
 const ALERTS_CACHE_KEY = 'cdi_alerts_cache_v2';
 const LAST_SYNC_PRODUCCION_KEY = 'last_sync_produccion';
+const MISSING_UPDATED_AT_STORAGE_KEY = 'cdi_missing_updated_at_tables_v1';
 const DELTA_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 horas
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const isValidUuid = (val) => typeof val === 'string' && UUID_REGEX.test(val.trim());
+
+/**
+ * Garantiza un UUID RFC 4122 válido para columnas `uuid` en PostgreSQL.
+ * Si el identificador recibido no es un UUID (ej. `PACKLIST_PED_64123` o ID temporal),
+ * genera de forma determinística un UUID v5 estable entre todos los equipos de planta.
+ */
+const toValidDbUuid = (rawId, namespace = 'cdi-db-uuid-v5') => {
+    const clean = String(rawId || '').trim();
+    if (isValidUuid(clean)) return clean.toLowerCase();
+    const seed = clean
+        ? `${namespace}::${clean.toUpperCase()}`
+        : `${namespace}::FALLBACK_${Date.now()}_${Math.random()}`;
+    const hashHex = CryptoJS.SHA256(seed).toString(CryptoJS.enc.Hex);
+    const chars = hashHex.slice(0, 32).split('');
+    chars[12] = '5';
+    const variantNibble = (parseInt(chars[16], 16) & 0x3) | 0x8;
+    chars[16] = variantNibble.toString(16);
+    const h = chars.join('');
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+};
 
 const isMissingColumnError = (err, colName = 'updated_at') => {
     if (!err) return false;
     const code = String(err.code || '');
     const msg = String(err.message || err.details || err.hint || '').toLowerCase();
-    return code === '42703' || (msg.includes(colName.toLowerCase()) && (msg.includes('does not exist') || msg.includes('column')));
+    return (
+        code === '42703' ||
+        code === 'PGRST204' ||
+        (msg.includes(colName.toLowerCase()) &&
+            (msg.includes('does not exist') || msg.includes('column') || msg.includes('schema cache')))
+    );
+};
+
+const isHttp4xxOrSchemaError = (err) => {
+    if (!err) return false;
+    const status = Number(err.status || err.statusCode || 0);
+    const code = String(err.code || '').toUpperCase();
+    if (status >= 400 && status < 500) return true;
+    return ['22P02', '42703', '23505', '23502', '23503', '42501', 'PGRST204', 'PGRST102', 'PGRST116'].includes(code);
+};
+
+const logPostgrestError = (contextLabel, err) => {
+    if (!err) return;
+    console.error(contextLabel, {
+        code: err.code || null,
+        message: err.message || String(err),
+        details: err.details || null,
+        hint: err.hint || null
+    });
+};
+
+const TRANSIENT_UI_KEYS = new Set([
+    'esReconstruida',
+    'updated_at',
+    'openPanel',
+    '_uiTemp',
+    'isReadOnly'
+]);
+
+const stripUndefinedDeep = (value) => {
+    if (value === undefined) return undefined;
+    if (value === null || typeof value !== 'object') return value;
+    if (Array.isArray(value)) {
+        return value
+            .map((item) => stripUndefinedDeep(item))
+            .filter((item) => item !== undefined);
+    }
+    const clean = {};
+    for (const [key, val] of Object.entries(value)) {
+        if (val === undefined || TRANSIENT_UI_KEYS.has(key)) continue;
+        const nested = stripUndefinedDeep(val);
+        if (nested !== undefined) {
+            clean[key] = nested;
+        }
+    }
+    return clean;
+};
+
+const OPTIONAL_ERP_COLS = [
+    'dim_1',
+    'dim_2',
+    'dim_3',
+    'acabado_1',
+    'acabado_2',
+    'acabado_3',
+    'caracteristicas',
+    'programador',
+    'nombre_proyecto',
+    'categoria',
+    'notas',
+    'observaciones_erp',
+    'fecha_asigna',
+    'fecha_genera_ped'
+];
+
+const readMissingUpdatedAtTables = () => {
+    const set = new Set();
+    try {
+        if (typeof sessionStorage !== 'undefined') {
+            const raw = sessionStorage.getItem(MISSING_UPDATED_AT_STORAGE_KEY);
+            const parsed = raw ? JSON.parse(raw) : [];
+            if (Array.isArray(parsed)) parsed.forEach((t) => set.add(t));
+        }
+    } catch (_) {}
+    return set;
+};
+
+const persistMissingUpdatedAtTable = (setRef, tableName) => {
+    if (!setRef?.current || !tableName) return;
+    setRef.current.add(tableName);
+    try {
+        if (typeof sessionStorage !== 'undefined') {
+            sessionStorage.setItem(MISSING_UPDATED_AT_STORAGE_KEY, JSON.stringify(Array.from(setRef.current)));
+        }
+    } catch (_) {}
 };
 
 const upsertById = (baseList = [], incomingList = []) => {
@@ -395,6 +510,10 @@ export const useOrders = () => {
     const ordersRef = useRef([]);
     const alertsRef = useRef([]);
     const triggerDeltaSyncRef = useRef(null);
+    const missingUpdatedAtTablesRef = useRef(readMissingUpdatedAtTables());
+    const unsupportedOptionalErpColsRef = useRef(false);
+    const rejectedSyncIdsRef = useRef(new Set());
+    const pushedPackingSignaturesRef = useRef(new Set());
 
     const persistOrdersToCache = useCallback((nextOrders, updateSyncTimestamp = true) => {
         const safeList = Array.isArray(nextOrders) ? nextOrders : [];
@@ -447,9 +566,198 @@ export const useOrders = () => {
         }
     };
 
+    const buildProduccionOrderPayload = (orderObject, includeOptionalCols = !unsupportedOptionalErpColsRef.current) => {
+        const rawWithTs = {
+            ...orderObject,
+            id: toValidDbUuid(orderObject.id || orderObject.pedidoNum, 'cdi-order-v5'),
+            ultimaActualizacionPlanta: new Date().toISOString()
+        };
+        const sanitizedOrder = stripUndefinedDeep(sanitizeOrderPayload(rawWithTs));
+        if (!sanitizedOrder.id) {
+            sanitizedOrder.id = toValidDbUuid(orderObject.id || orderObject.pedidoNum, 'cdi-order-v5');
+        }
+        const row = {
+            id: sanitizedOrder.id,
+            pedido_num: sanitizedOrder.pedidoNum || '',
+            cliente: sanitizedOrder.cliente || '',
+            codigo_item: sanitizedOrder.codArticulo || sanitizedOrder.codigo_item || null,
+            areas_compartidas: Array.isArray(sanitizedOrder.areas_compartidas) ? sanitizedOrder.areas_compartidas : [],
+            asignado_a: Array.isArray(sanitizedOrder.asignado_a)
+                ? sanitizedOrder.asignado_a
+                : (sanitizedOrder.asignado_a ? [sanitizedOrder.asignado_a] : []),
+            data_completa: sanitizedOrder
+        };
+        if (includeOptionalCols) {
+            OPTIONAL_ERP_COLS.forEach((col) => {
+                if (sanitizedOrder[col] !== undefined) {
+                    row[col] = sanitizedOrder[col];
+                }
+            });
+        }
+        return { row, sanitizedOrder };
+    };
+
+    const stripOptionalErpColsFromRows = (rows = []) =>
+        rows.map((r) => ({
+            id: r.id,
+            pedido_num: r.pedido_num,
+            cliente: r.cliente,
+            codigo_item: r.codigo_item,
+            areas_compartidas: r.areas_compartidas,
+            asignado_a: r.asignado_a,
+            data_completa: r.data_completa
+        }));
+
+    const buildPackingListRowAndPayload = (packingListObject) => {
+        const pedNum = String(packingListObject?.pedidoNum || '').trim().toUpperCase();
+        const rawFallbackId = String(packingListObject?.id || '').trim();
+        const canonicalKey = pedNum ? `PACKLIST_PED_${pedNum}` : rawFallbackId;
+        const dbUuid = toValidDbUuid(canonicalKey, 'cdi-packlist-v5');
+
+        const { esReconstruida, ...cleanObj } = packingListObject || {};
+        const cleanedPackages = Array.isArray(cleanObj.packages)
+            ? cleanObj.packages.map((pkg) => stripUndefinedDeep({
+                ...pkg,
+                id: pkg?.id ? String(pkg.id).trim() : toValidDbUuid(`${canonicalKey}_${pkg?.consecutivo || Date.now()}`, 'cdi-pkg-v5')
+            }))
+            : [];
+
+        const sanitizedPayload = stripUndefinedDeep(
+            deepSanitize({
+                ...cleanObj,
+                id: canonicalKey,
+                packingListUuid: dbUuid,
+                pedidoNum: pedNum,
+                tipoRegistro: 'PACKING_LIST',
+                packages: cleanedPackages,
+                actualizadoEn: packingListObject?.actualizadoEn || new Date().toISOString()
+            })
+        );
+
+        const pedRow = {
+            id: dbUuid,
+            pedido_num: pedNum ? `PACKLIST_${pedNum}` : canonicalKey,
+            cliente: sanitizedPayload.cliente || 'CLIENTE CDI',
+            codigo_item: 'PACKING_LIST_MASTER',
+            areas_compartidas: [],
+            asignado_a: [],
+            data_completa: sanitizedPayload
+        };
+
+        const alertRow = {
+            id: dbUuid,
+            data_completa: sanitizedPayload
+        };
+
+        return { canonicalKey, dbUuid, pedNum, sanitizedPayload, pedRow, alertRow };
+    };
+
+    const syncOrdersBatchToSupabase = async (ordersList = [], options = {}) => {
+        const { silentAlerts = false } = options;
+        const validItems = (Array.isArray(ordersList) ? ordersList : []).filter(
+            (o) => o && (o.id || o.pedidoNum) && !rejectedSyncIdsRef.current.has(String(o.id || ''))
+        );
+        if (validItems.length === 0) return { count: 0 };
+
+        let retries = 2;
+        while (retries >= 0) {
+            try {
+                const { data: sessionData } = await supabase.auth.getSession();
+                if (!sessionData?.session?.user) {
+                    if (!silentAlerts) {
+                        alert('🔒 Tu sesión ha expirado. Por favor vuelve a iniciar sesión para guardar cambios.');
+                    }
+                    return { skipped: true };
+                }
+
+                // Deduplicar por UUID final preservando la última versión de cada orden
+                const builtMap = new Map();
+                validItems.forEach((ord) => {
+                    const built = buildProduccionOrderPayload(ord);
+                    if (!rejectedSyncIdsRef.current.has(built.row.id)) {
+                        builtMap.set(built.row.id, built);
+                    }
+                });
+                const uniqueBuilt = Array.from(builtMap.values());
+                if (uniqueBuilt.length === 0) return { count: 0 };
+
+                const CHUNK_SIZE = 150;
+                const syncedOrders = [];
+
+                for (let i = 0; i < uniqueBuilt.length; i += CHUNK_SIZE) {
+                    const slice = uniqueBuilt.slice(i, i + CHUNK_SIZE);
+                    let rowsToUpsert = slice.map((item) => item.row);
+
+                    let { error: dbError } = await supabase
+                        .from('produccion_pedidos')
+                        .upsert(rowsToUpsert, { onConflict: 'id' });
+
+                    if (
+                        dbError &&
+                        !unsupportedOptionalErpColsRef.current &&
+                        (String(dbError.code || '') === '42703' || String(dbError.code || '') === 'PGRST204')
+                    ) {
+                        unsupportedOptionalErpColsRef.current = true;
+                        rowsToUpsert = stripOptionalErpColsFromRows(rowsToUpsert);
+                        const retryColRes = await supabase
+                            .from('produccion_pedidos')
+                            .upsert(rowsToUpsert, { onConflict: 'id' });
+                        dbError = retryColRes.error;
+                    }
+
+                    if (dbError) {
+                        const errMsg = String(dbError.message || '');
+                        if (errMsg.includes('Failed to fetch') && retries > 0) {
+                            throw dbError;
+                        }
+                        if (isHttp4xxOrSchemaError(dbError)) {
+                            slice.forEach((item) => rejectedSyncIdsRef.current.add(item.row.id));
+                        }
+                        logPostgrestError('DB Error al sincronizar lote de órdenes en produccion_pedidos:', dbError);
+                        if (!silentAlerts) {
+                            alert(formatSafeErrorMessage(dbError, 'No se pudo guardar las órdenes en la base de datos.'));
+                        }
+                        return { error: dbError };
+                    }
+
+                    slice.forEach((item) => syncedOrders.push(item.sanitizedOrder));
+                }
+
+                if (syncedOrders.length > 0) {
+                    const updatedCache = upsertById(ordersRef.current, syncedOrders);
+                    persistOrdersToCache(updatedCache, true);
+                    syncedOrders.forEach((ord) => emitLiveBroadcast('ORDER', 'UPSERT', ord));
+                }
+
+                return { count: syncedOrders.length };
+            } catch (e) {
+                if (String(e?.message || '').includes('Failed to fetch') && retries > 0) {
+                    retries--;
+                    await new Promise((res) => setTimeout(res, 1000));
+                    continue;
+                }
+                logPostgrestError('Error al sincronizar lote de órdenes:', e);
+                if (!silentAlerts) {
+                    alert(formatSafeErrorMessage(e, 'Error de red al sincronizar las órdenes. Verifica tu conexión.'));
+                }
+                return { error: e };
+            }
+        }
+        return { count: 0 };
+    };
+
     const syncOrderToSupabase = async (orderObject, isDelete = false) => {
-        if (!orderObject || !orderObject.id) return;
-        
+        if (!orderObject || (!orderObject.id && !orderObject.pedidoNum)) return;
+
+        if (!isDelete) {
+            await syncOrdersBatchToSupabase([orderObject]);
+            return;
+        }
+
+        const targetUuid = isValidUuid(orderObject.id)
+            ? String(orderObject.id).trim().toLowerCase()
+            : toValidDbUuid(orderObject.id || orderObject.pedidoNum, 'cdi-order-v5');
+
         let retries = 2;
         while (retries >= 0) {
             try {
@@ -459,154 +767,248 @@ export const useOrders = () => {
                     return;
                 }
 
-                let dbError = null;
-                if (isDelete) {
-                    const { error } = await supabase.from('produccion_pedidos').delete().eq('id', orderObject.id);
-                    dbError = error;
-                } else {
-                    const sanitizedOrder = sanitizeOrderPayload({
-                        ...orderObject,
-                        ultimaActualizacionPlanta: new Date().toISOString()
-                    });
-                    const upsertPayload = {
-                        id: sanitizedOrder.id,
-                        pedido_num: sanitizedOrder.pedidoNum || '',
-                        cliente: sanitizedOrder.cliente || '',
-                        codigo_item: sanitizedOrder.codArticulo || sanitizedOrder.codigo_item || null,
-                        areas_compartidas: sanitizedOrder.areas_compartidas || [],
-                        asignado_a: Array.isArray(sanitizedOrder.asignado_a) ? sanitizedOrder.asignado_a : (sanitizedOrder.asignado_a ? [sanitizedOrder.asignado_a] : []),
-                        data_completa: sanitizedOrder
-                    };
-                    const optionalErpCols = ['dim_1', 'dim_2', 'dim_3', 'acabado_1', 'acabado_2', 'acabado_3', 'caracteristicas', 'programador', 'nombre_proyecto', 'categoria', 'notas', 'observaciones_erp', 'fecha_asigna', 'fecha_genera_ped'];
-                    optionalErpCols.forEach(col => {
-                        if (sanitizedOrder[col] !== undefined) upsertPayload[col] = sanitizedOrder[col];
-                    });
-                    const { error } = await supabase.from('produccion_pedidos').upsert(upsertPayload);
-                    dbError = error;
-                    if (!dbError) {
-                        const updatedCache = upsertById(ordersRef.current, [sanitizedOrder]);
-                        persistOrdersToCache(updatedCache, true);
-                        emitLiveBroadcast('ORDER', 'UPSERT', sanitizedOrder);
-                    }
-                }
-                
-                if (isDelete && !dbError) {
-                    const filteredCache = (ordersRef.current || []).filter(o => o && o.id !== orderObject.id);
-                    persistOrdersToCache(filteredCache, true);
-                    emitLiveBroadcast('ORDER', 'DELETE', { id: orderObject.id });
-                }
+                const { error: dbError } = await supabase
+                    .from('produccion_pedidos')
+                    .delete()
+                    .eq('id', targetUuid);
 
                 if (dbError) {
-                    if (dbError.message?.includes('Failed to fetch') && retries > 0) {
+                    if (String(dbError.message || '').includes('Failed to fetch') && retries > 0) {
                         retries--;
-                        await new Promise(res => setTimeout(res, 1000));
+                        await new Promise((res) => setTimeout(res, 1000));
                         continue;
                     }
-                    console.error("DB Error al sincronizar orden:", dbError);
-                    alert(formatSafeErrorMessage(dbError, 'No se pudo guardar la orden en la base de datos.'));
+                    logPostgrestError('DB Error al eliminar orden en produccion_pedidos:', dbError);
+                    alert(formatSafeErrorMessage(dbError, 'No se pudo eliminar la orden en la base de datos.'));
+                    break;
                 }
+
+                const filteredCache = (ordersRef.current || []).filter(
+                    (o) => o && o.id !== orderObject.id && o.id !== targetUuid
+                );
+                persistOrdersToCache(filteredCache, true);
+                emitLiveBroadcast('ORDER', 'DELETE', { id: orderObject.id });
                 break;
-            } catch (e) { 
-                if (e.message?.includes('Failed to fetch') && retries > 0) {
+            } catch (e) {
+                if (String(e?.message || '').includes('Failed to fetch') && retries > 0) {
                     retries--;
-                    await new Promise(res => setTimeout(res, 1000));
+                    await new Promise((res) => setTimeout(res, 1000));
                     continue;
                 }
-                console.error("Error al sincronizar orden", e); 
-                alert(formatSafeErrorMessage(e, 'Error de red al sincronizar la orden. Verifica tu conexión.'));
+                logPostgrestError('Error al eliminar orden:', e);
+                alert(formatSafeErrorMessage(e, 'Error de red al eliminar la orden. Verifica tu conexión.'));
                 break;
             }
         }
     };
 
+    const syncAlertsBatchToSupabase = async (alertsList = [], options = {}) => {
+        const { silentAlerts = false } = options;
+        const validItems = (Array.isArray(alertsList) ? alertsList : []).filter((a) => a && a.id);
+        if (validItems.length === 0) return { count: 0 };
+
+        try {
+            const { data: sessionData } = await supabase.auth.getSession();
+            if (!sessionData?.session?.user) return { skipped: true };
+
+            const rowsMap = new Map();
+            const sanitizedMap = new Map();
+
+            validItems.forEach((alertObject) => {
+                const sanitizedAlert = stripUndefinedDeep(sanitizeAlertPayload(alertObject));
+                const dbUuid = toValidDbUuid(sanitizedAlert.id || alertObject.id, 'cdi-alert-v5');
+                if (rejectedSyncIdsRef.current.has(dbUuid)) return;
+                sanitizedAlert.id = dbUuid;
+                rowsMap.set(dbUuid, { id: dbUuid, data_completa: sanitizedAlert });
+                sanitizedMap.set(dbUuid, sanitizedAlert);
+            });
+
+            const rows = Array.from(rowsMap.values());
+            if (rows.length === 0) return { count: 0 };
+
+            const { error: dbError } = await supabase
+                .from('coordinacion_alertas')
+                .upsert(rows, { onConflict: 'id' });
+
+            if (dbError) {
+                if (isHttp4xxOrSchemaError(dbError)) {
+                    rows.forEach((r) => rejectedSyncIdsRef.current.add(r.id));
+                }
+                logPostgrestError('DB Error al sincronizar lote de alertas:', dbError);
+                if (!silentAlerts) {
+                    alert(formatSafeErrorMessage(dbError, 'No se pudieron guardar las alertas en la base de datos.'));
+                }
+                return { error: dbError };
+            }
+
+            const syncedAlerts = Array.from(sanitizedMap.values());
+            persistAlertsToCache(upsertById(alertsRef.current, syncedAlerts));
+            syncedAlerts.forEach((al) => emitLiveBroadcast('ALERT', 'UPSERT', al));
+            return { count: syncedAlerts.length };
+        } catch (e) {
+            logPostgrestError('Error al sincronizar lote de alertas:', e);
+            return { error: e };
+        }
+    };
+
     const syncAlertToSupabase = async (alertObject, isDelete = false) => {
         if (!alertObject || !alertObject.id) return;
+        if (!isDelete) {
+            await syncAlertsBatchToSupabase([alertObject]);
+            return;
+        }
         try {
             const { data: sessionData } = await supabase.auth.getSession();
             if (!sessionData?.session?.user) return;
 
-            let dbError = null;
-            if (isDelete) {
-                const { error } = await supabase.from('coordinacion_alertas').delete().eq('id', alertObject.id);
-                dbError = error;
-                if (!dbError) {
-                    persistAlertsToCache((alertsRef.current || []).filter(a => a && a.id !== alertObject.id));
-                    emitLiveBroadcast('ALERT', 'DELETE', { id: alertObject.id });
-                }
-            } else {
-                const sanitizedAlert = sanitizeAlertPayload(alertObject);
-                const { error } = await supabase.from('coordinacion_alertas').upsert({
-                    id: sanitizedAlert.id,
-                    data_completa: sanitizedAlert
-                });
-                dbError = error;
-                if (!dbError) {
-                    persistAlertsToCache(upsertById(alertsRef.current, [sanitizedAlert]));
-                    emitLiveBroadcast('ALERT', 'UPSERT', sanitizedAlert);
-                }
-            }
+            const dbUuid = toValidDbUuid(alertObject.id, 'cdi-alert-v5');
+            const { error: dbError } = await supabase
+                .from('coordinacion_alertas')
+                .delete()
+                .eq('id', dbUuid);
+
             if (dbError) {
-                console.error("DB Error al sincronizar alerta:", dbError);
-                alert(formatSafeErrorMessage(dbError, 'No se pudo guardar la alerta en la base de datos.'));
+                logPostgrestError('DB Error al eliminar alerta:', dbError);
+                alert(formatSafeErrorMessage(dbError, 'No se pudo eliminar la alerta en la base de datos.'));
+                return;
             }
-        } catch (e) { console.error("Error al sincronizar alerta", e); }
+            persistAlertsToCache(
+                (alertsRef.current || []).filter((a) => a && a.id !== alertObject.id && a.id !== dbUuid)
+            );
+            emitLiveBroadcast('ALERT', 'DELETE', { id: alertObject.id });
+        } catch (e) {
+            logPostgrestError('Error al eliminar alerta:', e);
+        }
+    };
+
+    const syncPackingListsBatchToSupabase = async (packingListsInput = []) => {
+        const validLists = (Array.isArray(packingListsInput) ? packingListsInput : []).filter(
+            (item) => item && (item.id || item.pedidoNum)
+        );
+        if (validLists.length === 0) return { count: 0 };
+
+        try {
+            const { data: sessionData } = await supabase.auth.getSession();
+            if (!sessionData?.session?.user) return { skipped: true };
+
+            const builtByUuid = new Map();
+            validLists.forEach((item) => {
+                const built = buildPackingListRowAndPayload(item);
+                if (
+                    rejectedSyncIdsRef.current.has(built.canonicalKey) ||
+                    rejectedSyncIdsRef.current.has(built.dbUuid)
+                ) {
+                    return;
+                }
+                builtByUuid.set(built.dbUuid, built);
+            });
+
+            const entries = Array.from(builtByUuid.values());
+            if (entries.length === 0) return { count: 0 };
+
+            const pedRows = entries.map((e) => e.pedRow);
+            const alertRows = entries.map((e) => e.alertRow);
+
+            // 1. Guardado primario en lote en `produccion_pedidos` (UUID determinístico válido + onConflict 'id')
+            try {
+                const { error: pedErr } = await supabase
+                    .from('produccion_pedidos')
+                    .upsert(pedRows, { onConflict: 'id' });
+
+                if (pedErr) {
+                    if (isHttp4xxOrSchemaError(pedErr)) {
+                        entries.forEach((e) => {
+                            rejectedSyncIdsRef.current.add(e.canonicalKey);
+                            rejectedSyncIdsRef.current.add(e.dbUuid);
+                        });
+                    }
+                    logPostgrestError('Error guardando lista de empaque en produccion_pedidos:', pedErr);
+                }
+            } catch (pedEx) {
+                logPostgrestError('Excepción guardando lista de empaque en produccion_pedidos:', pedEx);
+            }
+
+            // 2. Guardado secundario en lote en `coordinacion_alertas` sin encadenar `.catch()`
+            try {
+                const { error: alertErr } = await supabase
+                    .from('coordinacion_alertas')
+                    .upsert(alertRows, { onConflict: 'id' });
+
+                if (alertErr) {
+                    logPostgrestError('Aviso guardando respaldo de lista de empaque en coordinacion_alertas:', alertErr);
+                }
+            } catch (alertEx) {
+                logPostgrestError('Excepción guardando respaldo en coordinacion_alertas:', alertEx);
+            }
+
+            // 3. Emitir actualización en vivo sin bloquear por respaldo
+            entries.forEach((e) => {
+                emitLiveBroadcast('PACKING_LIST', 'UPSERT', e.sanitizedPayload);
+            });
+
+            return { count: entries.length };
+        } catch (e) {
+            logPostgrestError('Error al sincronizar lista de empaque:', e);
+            return { error: e };
+        }
     };
 
     const syncPackingListToSupabase = async (packingListObject, isDelete = false) => {
         if (!packingListObject || (!packingListObject.id && !packingListObject.pedidoNum)) return;
+
+        if (!isDelete) {
+            await syncPackingListsBatchToSupabase([packingListObject]);
+            return;
+        }
+
         try {
             const { data: sessionData } = await supabase.auth.getSession();
             if (!sessionData?.session?.user) return;
 
             const pedNum = String(packingListObject.pedidoNum || '').trim().toUpperCase();
-            const canonicalId = pedNum ? `PACKLIST_PED_${pedNum}` : packingListObject.id;
+            const canonicalKey = pedNum ? `PACKLIST_PED_${pedNum}` : String(packingListObject.id);
+            const dbUuid = toValidDbUuid(canonicalKey, 'cdi-packlist-v5');
 
-            if (isDelete) {
-                await supabase.from('produccion_pedidos').delete().eq('id', canonicalId);
-                if (packingListObject.id && packingListObject.id !== canonicalId) {
-                    await supabase.from('produccion_pedidos').delete().eq('id', packingListObject.id);
-                }
-                await supabase.from('coordinacion_alertas').delete().eq('id', canonicalId).catch(() => {});
-                if (packingListObject.id) {
-                    await supabase.from('coordinacion_alertas').delete().eq('id', packingListObject.id).catch(() => {});
-                }
-                emitLiveBroadcast('PACKING_LIST', 'DELETE', { id: canonicalId, pedidoNum: pedNum });
-            } else {
-                const { esReconstruida, ...cleanObj } = packingListObject;
-                const sanitizedPayload = deepSanitize({
-                    ...cleanObj,
-                    id: canonicalId,
-                    pedidoNum: pedNum,
-                    tipoRegistro: 'PACKING_LIST',
-                    actualizadoEn: packingListObject.actualizadoEn || new Date().toISOString()
-                });
-
-                // 1. Guardado Primario en `produccion_pedidos` (Accesible para el 100% de los computadores de planta)
-                const { error: pedErr } = await supabase.from('produccion_pedidos').upsert({
-                    id: canonicalId,
-                    pedido_num: `PACKLIST_${pedNum}`,
-                    cliente: sanitizedPayload.cliente || 'CLIENTE CDI',
-                    codigo_item: 'PACKING_LIST_MASTER',
-                    areas_compartidas: [],
-                    asignado_a: [],
-                    data_completa: sanitizedPayload
-                });
-
-                if (pedErr) {
-                    console.error('Error guardando lista de empaque en produccion_pedidos:', pedErr);
-                }
-
-                // 2. Guardado Secundario en `coordinacion_alertas` por respaldo
-                await supabase.from('coordinacion_alertas').upsert({
-                    id: canonicalId,
-                    data_completa: sanitizedPayload
-                }).catch(() => {});
-
-                // 3. Emitir actualización en vivo a todos los demás computadores abiertos
-                emitLiveBroadcast('PACKING_LIST', 'UPSERT', sanitizedPayload);
+            const idsToDelete = new Set([dbUuid]);
+            if (isValidUuid(packingListObject.id)) {
+                idsToDelete.add(String(packingListObject.id).trim().toLowerCase());
             }
+            if (isValidUuid(packingListObject.packingListUuid)) {
+                idsToDelete.add(String(packingListObject.packingListUuid).trim().toLowerCase());
+            }
+            const uuidList = Array.from(idsToDelete);
+
+            try {
+                const { error: delPedErr } = await supabase
+                    .from('produccion_pedidos')
+                    .delete()
+                    .in('id', uuidList);
+                if (delPedErr) {
+                    logPostgrestError('Error eliminando lista de empaque en produccion_pedidos:', delPedErr);
+                }
+            } catch (delPedEx) {
+                logPostgrestError('Excepción eliminando lista de empaque en produccion_pedidos:', delPedEx);
+            }
+
+            try {
+                const { error: delAlertErr } = await supabase
+                    .from('coordinacion_alertas')
+                    .delete()
+                    .in('id', uuidList);
+                if (delAlertErr) {
+                    logPostgrestError('Aviso eliminando respaldo de lista de empaque en coordinacion_alertas:', delAlertErr);
+                }
+            } catch (delAlertEx) {
+                logPostgrestError('Excepción eliminando respaldo en coordinacion_alertas:', delAlertEx);
+            }
+
+            emitLiveBroadcast('PACKING_LIST', 'DELETE', {
+                id: canonicalKey,
+                packingListUuid: dbUuid,
+                pedidoNum: pedNum
+            });
         } catch (e) {
-            console.error("Error al sincronizar lista de empaque:", e);
+            logPostgrestError('Error al sincronizar lista de empaque:', e);
         }
     };
 
@@ -626,10 +1028,15 @@ export const useOrders = () => {
 
                 if (isPackingListRecord(row) || isPackingListRecord(d)) {
                     if (d.pedidoNum) {
+                        const normalizedPed = String(d.pedidoNum).trim().toUpperCase();
+                        const canonicalKey = `PACKLIST_PED_${normalizedPed}`;
                         remotePackingListsFromPedidos.push({
                             ...d,
-                            id: `PACKLIST_PED_${String(d.pedidoNum).trim().toUpperCase()}`,
-                            pedidoNum: String(d.pedidoNum).trim().toUpperCase(),
+                            id: canonicalKey,
+                            packingListUuid: isValidUuid(row.id)
+                                ? row.id.toLowerCase()
+                                : toValidDbUuid(canonicalKey, 'cdi-packlist-v5'),
+                            pedidoNum: normalizedPed,
                             tipoRegistro: 'PACKING_LIST'
                         });
                     }
@@ -678,6 +1085,18 @@ export const useOrders = () => {
                 const listsToPushToCloud = mergedPackingLists.filter(item => {
                     const ped = String(item.pedidoNum || '').trim().toUpperCase();
                     if (!ped) return false;
+                    const canonicalKey = `PACKLIST_PED_${ped}`;
+                    const dbUuid = toValidDbUuid(canonicalKey, 'cdi-packlist-v5');
+                    if (
+                        rejectedSyncIdsRef.current.has(canonicalKey) ||
+                        rejectedSyncIdsRef.current.has(dbUuid)
+                    ) {
+                        return false;
+                    }
+                    const signature = `${ped}::${item.actualizadoEn || item.fechaCierre || ''}::${Array.isArray(item.packages) ? item.packages.length : 0}`;
+                    if (pushedPackingSignaturesRef.current.has(signature)) {
+                        return false;
+                    }
                     if (!remotePedidosSet.has(ped)) return true;
                     const remoteMatch = remotePackingFromPedidos.find(
                         r => String(r.pedidoNum || '').trim().toUpperCase() === ped
@@ -689,11 +1108,12 @@ export const useOrders = () => {
                 });
 
                 if (listsToPushToCloud.length > 0) {
-                    (async () => {
-                        for (const listItem of listsToPushToCloud) {
-                            await syncPackingListToSupabase(listItem, false);
-                        }
-                    })();
+                    listsToPushToCloud.forEach((item) => {
+                        const ped = String(item.pedidoNum || '').trim().toUpperCase();
+                        const signature = `${ped}::${item.actualizadoEn || item.fechaCierre || ''}::${Array.isArray(item.packages) ? item.packages.length : 0}`;
+                        pushedPackingSignaturesRef.current.add(signature);
+                    });
+                    syncPackingListsBatchToSupabase(listsToPushToCloud);
                 }
             }
         };
@@ -773,33 +1193,37 @@ export const useOrders = () => {
                 if (hasValidDeltaWindow) {
                     // Margen de 5s para tolerar pequeñas diferencias de reloj cliente/servidor
                     const deltaCursor = new Date(Math.max(0, lastSyncMs - 5000)).toISOString();
-                    let useActiveLightFallback = false;
+                    let useActiveLightFallback = missingUpdatedAtTablesRef.current.has('produccion_pedidos');
 
-                    try {
-                        const { data: deltaRows, error: deltaErr } = await supabase
-                            .from('produccion_pedidos')
-                            .select('id, pedido_num, codigo_item, cliente, data_completa, updated_at')
-                            .gt('updated_at', deltaCursor)
-                            .limit(1000);
+                    if (!useActiveLightFallback) {
+                        try {
+                            const { data: deltaRows, error: deltaErr } = await supabase
+                                .from('produccion_pedidos')
+                                .select('id, pedido_num, codigo_item, cliente, data_completa, updated_at')
+                                .gt('updated_at', deltaCursor)
+                                .limit(1000);
 
-                        if (deltaErr) {
-                            if (isMissingColumnError(deltaErr, 'updated_at')) {
+                            if (deltaErr) {
+                                if (isMissingColumnError(deltaErr, 'updated_at')) {
+                                    persistMissingUpdatedAtTable(missingUpdatedAtTablesRef, 'produccion_pedidos');
+                                    useActiveLightFallback = true;
+                                } else {
+                                    logPostgrestError('RLS/Delta Error Pedidos:', deltaErr);
+                                }
+                            } else {
+                                syncMode = 'DELTA';
+                                const parsed = parsePedidosRows(deltaRows || []);
+                                remotePackingListsFromPedidos = parsed.remotePackingListsFromPedidos;
+                                autoImportedIdsToPurge = parsed.autoImportedIdsToPurge;
+                                finalOrders = upsertById(cachedOrders, parsed.validPlantOrders);
+                            }
+                        } catch (errDelta) {
+                            if (isMissingColumnError(errDelta, 'updated_at')) {
+                                persistMissingUpdatedAtTable(missingUpdatedAtTablesRef, 'produccion_pedidos');
                                 useActiveLightFallback = true;
                             } else {
-                                console.error('RLS/Delta Error Pedidos:', deltaErr);
+                                logPostgrestError('Error en consulta delta produccion_pedidos:', errDelta);
                             }
-                        } else {
-                            syncMode = 'DELTA';
-                            const parsed = parsePedidosRows(deltaRows || []);
-                            remotePackingListsFromPedidos = parsed.remotePackingListsFromPedidos;
-                            autoImportedIdsToPurge = parsed.autoImportedIdsToPurge;
-                            finalOrders = upsertById(cachedOrders, parsed.validPlantOrders);
-                        }
-                    } catch (errDelta) {
-                        if (isMissingColumnError(errDelta, 'updated_at')) {
-                            useActiveLightFallback = true;
-                        } else {
-                            console.error('Error en consulta delta produccion_pedidos:', errDelta);
                         }
                     }
 
@@ -838,7 +1262,7 @@ export const useOrders = () => {
                         const activeRemoteIds = new Set(parsedActive.validPlantOrders.map(o => o.id));
                         // Detectar si algún pedido previamente activo en caché fue despachado o borrado (consulta puntual por IDs)
                         const missingActiveIds = cachedOrders
-                            .filter(o => o && o.id && o.estadoInterno !== 'DESPACHADO' && !activeRemoteIds.has(o.id))
+                            .filter(o => o && isValidUuid(o.id) && o.estadoInterno !== 'DESPACHADO' && !activeRemoteIds.has(o.id))
                             .map(o => o.id)
                             .slice(0, 100);
 
@@ -904,12 +1328,26 @@ export const useOrders = () => {
                 }
 
                 if (autoImportedIdsToPurge.length > 0) {
-                    (async () => {
-                        for (let i = 0; i < autoImportedIdsToPurge.length; i += 200) {
-                            const chunk = autoImportedIdsToPurge.slice(i, i + 200);
-                            await supabase.from('produccion_pedidos').delete().in('id', chunk);
-                        }
-                    })();
+                    const validPurgeIds = autoImportedIdsToPurge.filter(isValidUuid);
+                    if (validPurgeIds.length > 0) {
+                        (async () => {
+                            try {
+                                for (let i = 0; i < validPurgeIds.length; i += 200) {
+                                    const chunk = validPurgeIds.slice(i, i + 200);
+                                    const { error: purgeErr } = await supabase
+                                        .from('produccion_pedidos')
+                                        .delete()
+                                        .in('id', chunk);
+                                    if (purgeErr) {
+                                        logPostgrestError('Aviso purgando autoImportedIds:', purgeErr);
+                                        break;
+                                    }
+                                }
+                            } catch (purgeEx) {
+                                logPostgrestError('Excepción purgando autoImportedIds:', purgeEx);
+                            }
+                        })();
+                    }
                 }
 
                 // Sincronización ligera de alertas de coordinación (delta si soporta `updated_at`, sino fallback limitado)
@@ -917,14 +1355,22 @@ export const useOrders = () => {
                 try {
                     let alertasData = null;
                     let usedAlertDelta = false;
-                    if (hasValidDeltaWindow && cachedAlerts.length > 0) {
+                    if (
+                        hasValidDeltaWindow &&
+                        cachedAlerts.length > 0 &&
+                        !missingUpdatedAtTablesRef.current.has('coordinacion_alertas')
+                    ) {
                         const deltaCursor = new Date(Math.max(0, lastSyncMs - 5000)).toISOString();
                         const { data: deltaAlertas, error: alertDeltaErr } = await supabase
                             .from('coordinacion_alertas')
                             .select('id, data_completa, updated_at')
                             .gt('updated_at', deltaCursor)
                             .limit(200);
-                        if (!alertDeltaErr && deltaAlertas) {
+                        if (alertDeltaErr) {
+                            if (isMissingColumnError(alertDeltaErr, 'updated_at')) {
+                                persistMissingUpdatedAtTable(missingUpdatedAtTablesRef, 'coordinacion_alertas');
+                            }
+                        } else if (deltaAlertas) {
                             alertasData = deltaAlertas;
                             usedAlertDelta = true;
                         }
@@ -1035,8 +1481,14 @@ export const useOrders = () => {
 
         const removeOrderById = (oldId) => {
             if (!oldId) return;
-            if (String(oldId).startsWith('PACKLIST_')) {
-                setPackingLists(prev => prev.filter(p => p.id !== oldId));
+            const matchesPacking = (p) =>
+                p &&
+                (p.id === oldId ||
+                    p.packingListUuid === oldId ||
+                    toValidDbUuid(p.id, 'cdi-packlist-v5') === oldId);
+
+            if (String(oldId).startsWith('PACKLIST_') || (packingListsRef.current || []).some(matchesPacking)) {
+                setPackingLists(prev => prev.filter(p => !matchesPacking(p)));
             } else {
                 setOrders(prev => {
                     const next = prev.filter(o => o.id !== oldId);
@@ -1114,80 +1566,131 @@ export const useOrders = () => {
                         persistAlertsToCache(next);
                         return next;
                     });
-                    setPackingLists(prev => prev.filter(p => p.id !== oldId));
+                    setPackingLists(prev => prev.filter(
+                        p => p && p.id !== oldId && p.packingListUuid !== oldId && toValidDbUuid(p.id, 'cdi-packlist-v5') !== oldId
+                    ));
                 }
             }
         };
 
-        const subPedidos = supabase.channel('pedidos-channel-v2')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'produccion_pedidos' }, handleProduccionPayload)
-            .subscribe((status) => {
-                if (!isMounted) return;
-                if (status === 'SUBSCRIBED') setRealtimeStatus('CONNECTED');
-                else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-                    setRealtimeStatus(navigator.onLine === false ? 'OFFLINE' : 'CONNECTING');
-                }
-            });
-            
-        const subAlertas = supabase.channel('alertas-channel-v2')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'coordinacion_alertas' }, handleAlertasPayload)
-            .subscribe();
+        let subPedidos = null;
+        let subAlertas = null;
+        let liveBroadcastChannel = null;
 
-        const liveBroadcastChannel = supabase.channel('cdi-live-sync-v2', {
-            config: { broadcast: { self: false } }
-        })
-            .on('broadcast', { event: 'cdi-live-mutation' }, ({ payload }) => {
-                if (!payload) return;
-                if (payload.kind === 'ORDER') {
-                    if (payload.action === 'DELETE' && payload.data?.id) {
-                        removeOrderById(payload.data.id);
-                    } else if (payload.data) {
-                        applyIncomingOrder(payload.data);
+        const cleanupRealtimeChannels = () => {
+            if (subPedidos) {
+                supabase.removeChannel(subPedidos);
+                subPedidos = null;
+            }
+            if (subAlertas) {
+                supabase.removeChannel(subAlertas);
+                subAlertas = null;
+            }
+            if (liveBroadcastChannel) {
+                supabase.removeChannel(liveBroadcastChannel);
+                liveBroadcastChannel = null;
+            }
+            liveBroadcastChannelRef.current = null;
+        };
+
+        const setupRealtimeChannels = () => {
+            cleanupRealtimeChannels();
+
+            subPedidos = supabase.channel('pedidos-channel-v2')
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'produccion_pedidos' }, handleProduccionPayload)
+                .subscribe((status) => {
+                    if (!isMounted) return;
+                    if (status === 'SUBSCRIBED') setRealtimeStatus('CONNECTED');
+                    else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+                        setRealtimeStatus(navigator.onLine === false ? 'OFFLINE' : 'CONNECTING');
                     }
-                } else if (payload.kind === 'ALERT') {
-                    if (payload.action === 'DELETE' && payload.data?.id) {
-                        setCoordinationAlerts(prev => {
-                            const next = prev.filter(a => a.id !== payload.data.id);
-                            persistAlertsToCache(next);
-                            return next;
-                        });
-                    } else if (payload.data?.id) {
-                        setCoordinationAlerts(prev => {
-                            const exists = prev.some(a => a.id === payload.data.id);
-                            const next = exists
-                                ? prev.map(a => (a.id === payload.data.id ? payload.data : a))
-                                : [...prev, payload.data];
-                            persistAlertsToCache(next);
-                            return next;
-                        });
-                    }
-                } else if (payload.kind === 'PACKING_LIST') {
-                    if (payload.action === 'DELETE') {
-                        setPackingLists(prev => prev.filter(
-                            p => p.id !== payload.data?.id && String(p.pedidoNum).toUpperCase() !== String(payload.data?.pedidoNum).toUpperCase()
-                        ));
-                    } else if (payload.data) {
-                        setPackingLists(prev => mergeAndDeduplicatePackingLists(prev, [payload.data], []));
-                    }
-                }
+                });
+
+            subAlertas = supabase.channel('alertas-channel-v2')
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'coordinacion_alertas' }, handleAlertasPayload)
+                .subscribe();
+
+            liveBroadcastChannel = supabase.channel('cdi-live-sync-v2', {
+                config: { broadcast: { self: false } }
             })
-            .subscribe();
+                .on('broadcast', { event: 'cdi-live-mutation' }, ({ payload }) => {
+                    if (!payload) return;
+                    if (payload.kind === 'ORDER') {
+                        if (payload.action === 'DELETE' && payload.data?.id) {
+                            removeOrderById(payload.data.id);
+                        } else if (payload.data) {
+                            applyIncomingOrder(payload.data);
+                        }
+                    } else if (payload.kind === 'ALERT') {
+                        if (payload.action === 'DELETE' && payload.data?.id) {
+                            setCoordinationAlerts(prev => {
+                                const next = prev.filter(a => a.id !== payload.data.id);
+                                persistAlertsToCache(next);
+                                return next;
+                            });
+                        } else if (payload.data?.id) {
+                            setCoordinationAlerts(prev => {
+                                const exists = prev.some(a => a.id === payload.data.id);
+                                const next = exists
+                                    ? prev.map(a => (a.id === payload.data.id ? payload.data : a))
+                                    : [...prev, payload.data];
+                                persistAlertsToCache(next);
+                                return next;
+                            });
+                        }
+                    } else if (payload.kind === 'PACKING_LIST') {
+                        if (payload.action === 'DELETE') {
+                            setPackingLists(prev => prev.filter(
+                                p =>
+                                    p.id !== payload.data?.id &&
+                                    p.packingListUuid !== payload.data?.packingListUuid &&
+                                    String(p.pedidoNum).toUpperCase() !== String(payload.data?.pedidoNum).toUpperCase()
+                            ));
+                        } else if (payload.data) {
+                            setPackingLists(prev => mergeAndDeduplicatePackingLists(prev, [payload.data], []));
+                        }
+                    }
+                })
+                .subscribe();
 
-        liveBroadcastChannelRef.current = liveBroadcastChannel;
+            liveBroadcastChannelRef.current = liveBroadcastChannel;
+        };
+
+        setupRealtimeChannels();
+
+        // Reconexión segura de Realtime tras restaurar la página desde Back-Forward Cache (bfcache)
+        const handlePageShow = (event) => {
+            if (!isMounted) return;
+            if (event?.persisted) {
+                setRealtimeStatus(navigator.onLine === false ? 'OFFLINE' : 'CONNECTING');
+                setupRealtimeChannels();
+                fetchProduccion(false);
+            }
+        };
+
+        const handlePageHide = (event) => {
+            if (event?.persisted) {
+                cleanupRealtimeChannels();
+            }
+        };
+
+        if (typeof window !== 'undefined') {
+            window.addEventListener('pageshow', handlePageShow);
+            window.addEventListener('pagehide', handlePageHide);
+        }
 
         return () => {
             isMounted = false;
             triggerDeltaSyncRef.current = null;
-            supabase.removeChannel(subPedidos);
-            supabase.removeChannel(subAlertas);
-            supabase.removeChannel(liveBroadcastChannel);
-            liveBroadcastChannelRef.current = null;
+            cleanupRealtimeChannels();
             authListener?.subscription?.unsubscribe();
             if (typeof window !== 'undefined') {
                 window.removeEventListener('cdi-erp-synced', handleForceSyncEvent);
                 window.removeEventListener('cdi-force-sync', handleForceSyncEvent);
                 window.removeEventListener('online', handleOnline);
                 window.removeEventListener('offline', handleOffline);
+                window.removeEventListener('pageshow', handlePageShow);
+                window.removeEventListener('pagehide', handlePageHide);
                 document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
             }
         };
@@ -1208,8 +1711,11 @@ export const useOrders = () => {
         packingLists,
         setPackingLists,
         syncOrderToSupabase,
+        syncOrdersBatchToSupabase,
         syncAlertToSupabase,
+        syncAlertsBatchToSupabase,
         syncPackingListToSupabase,
+        syncPackingListsBatchToSupabase,
         syncNowDelta,
         isSyncingOrders,
         realtimeStatus

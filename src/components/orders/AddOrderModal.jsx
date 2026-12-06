@@ -163,7 +163,7 @@ const AddOrderModal = ({ createOrder, createBulkOrders, doExcelSearch }) => {
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[110] flex items-center justify-center p-0 md:p-4 animate-in fade-in duration-200">
+    <div className="fixed inset-0 bg-slate-900/75 z-[110] flex items-center justify-center p-0 md:p-4 animate-in fade-in duration-150">
       <div className="bg-white dark:bg-[#111827] w-full h-full md:max-w-5xl md:max-h-[92vh] md:rounded-2xl overflow-hidden flex flex-col shadow-xl border border-slate-200 dark:border-slate-800">
         
         {/* Cabecera del Modal */}

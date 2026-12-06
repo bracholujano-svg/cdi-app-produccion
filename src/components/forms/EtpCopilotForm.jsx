@@ -2060,7 +2060,7 @@ export default function EtpCopilotForm({
 
       {/* Modal Seguro para Desbloquear con Clave de Supervisor (Sin <form> para no alterar navegador) */}
       {isPinModalOpen && (
-        <div className="fixed inset-0 z-[210] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[210] bg-slate-950/80 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-md w-full shadow-2xl border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95">
             <div className="flex items-center gap-3 text-slate-900 dark:text-white mb-4">
               <div className="p-2.5 bg-amber-100 text-amber-700 rounded-2xl shrink-0">
@@ -2159,20 +2159,20 @@ export default function EtpCopilotForm({
 
       {/* Modal Visor Lightbox para la Muestra / Espectrofotómetro */}
       {isLightboxOpen && imagenMuestra && (
-        <div className="fixed inset-0 z-[200] bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[200] bg-slate-950/90 flex flex-col items-center justify-center p-4 animate-in fade-in duration-150">
           <div className="absolute top-4 right-4 flex items-center gap-3 z-30">
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setIsLightboxMenuOpen(!isLightboxMenuOpen)}
-                className="p-2.5 bg-white/10 hover:bg-white/20 text-white rounded-full transition-colors backdrop-blur-sm"
+                className="p-2.5 bg-slate-800/90 hover:bg-slate-700 text-white rounded-full transition-colors border border-white/15"
                 title="Opciones de la Imagen"
               >
                 <MoreVertical size={20} />
               </button>
 
               {isLightboxMenuOpen && (
-                <div className="absolute right-0 mt-2 w-56 bg-slate-900/95 border border-slate-700 text-white rounded-2xl shadow-2xl py-2 z-40 backdrop-blur-xl animate-in fade-in zoom-in-95">
+                <div className="absolute right-0 mt-2 w-56 bg-slate-900 border border-slate-700 text-white rounded-2xl shadow-xl py-2 z-40 animate-in fade-in zoom-in-95">
                   <button
                     type="button"
                     onClick={handleCompartir}
@@ -2211,7 +2211,7 @@ export default function EtpCopilotForm({
                 setIsLightboxOpen(false);
                 setIsLightboxMenuOpen(false);
               }}
-              className="p-2.5 bg-white/10 hover:bg-white/20 text-white rounded-full transition-colors backdrop-blur-sm"
+              className="p-2.5 bg-slate-800/90 hover:bg-slate-700 text-white rounded-full transition-colors border border-white/15"
               title="Cerrar visor"
             >
               <X size={20} />

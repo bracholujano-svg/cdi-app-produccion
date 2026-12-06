@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   X,
   Package,
@@ -40,6 +40,7 @@ import {
 import { buildCdiLogoHtml } from '../../utils/cdiLogo';
 import { WindowControls, MinimizedWindowDock } from '../ui/WindowControls';
 import { supabase } from '../../supabaseClient';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 /**
  * Normaliza el nombre de un área para comparaciones estrictas sin errores de tildes o espacios
@@ -104,7 +105,7 @@ const isOrderInDespachosOrDispatched = (orderObj) => {
 /**
  * Componente SVG que dibuja un Código QR 2D real 100% escaneable
  */
-const QRCodeSVG = ({ value, size = 128, className = '' }) => {
+const QRCodeSVG = React.memo(({ value, size = 128, className = '' }) => {
   const matrix = useMemo(() => {
     try {
       return generateQRMatrix(value || 'CDI-PACK');
@@ -143,7 +144,7 @@ const QRCodeSVG = ({ value, size = 128, className = '' }) => {
       )}
     </svg>
   );
-};
+});
 
 /**
  * Construye el payload oficial del Código QR de un bulto físico individual.
@@ -170,19 +171,31 @@ export const buildPackageQRText = (packingList, pkg, pkgIndex, totalPackages) =>
   });
 };
 
+const makeValidUuid = () =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+        const r = (Math.random() * 16) | 0;
+        return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+      });
+
 const PackingListsModal = () => {
   const {
     orders,
     setOrders,
     syncOrderToSupabase,
+    syncOrdersBatchToSupabase,
     packingLists,
     setPackingLists,
     syncPackingListToSupabase,
+    syncPackingListsBatchToSupabase,
     supervisorProfile,
     setShowPackingListsModal,
     scannedQrTarget,
     setScannedQrTarget
   } = useAppContext();
+
+  const autoFinalizedGuardRef = useRef(new Set());
 
   // Vista principal del módulo: 'ACTIVAS' (Mesa de Empaque) vs 'HISTORIAL' (Listas Creadas y Terminadas)
   const [mainViewTab, setMainViewTab] = useState('ACTIVAS');
@@ -200,21 +213,31 @@ const PackingListsModal = () => {
   const [isMaximized, setIsMaximized] = useState(true);
   const [isMinimized, setIsMinimized] = useState(false);
 
-  // Buscador de pedidos elegibles y filtros
+  // Buscador de pedidos elegibles y filtros con debounce nativo y paginación visual
   const [searchPedidoInput, setSearchPedidoInput] = useState('');
+  const debouncedSearchPedidoInput = useDebouncedValue(searchPedidoInput, 250);
   const [showNewListDropdown, setShowNewListDropdown] = useState(false);
   const [isTabsExpanded, setIsTabsExpanded] = useState(true);
   const [filterProductSearch, setFilterProductSearch] = useState('');
+  const debouncedFilterProductSearch = useDebouncedValue(filterProductSearch, 250);
 
   // Estados para la sección de "Productos del Pedido Pendientes por Llegar a Empaque"
   const [isPendingArrivalExpanded, setIsPendingArrivalExpanded] = useState(true);
   const [selectedPendingAreaFilter, setSelectedPendingAreaFilter] = useState('TODAS');
   const [pendingArrivalSearch, setPendingArrivalSearch] = useState('');
+  const debouncedPendingArrivalSearch = useDebouncedValue(pendingArrivalSearch, 250);
   const [erpOrderRows, setErpOrderRows] = useState([]);
 
   // Estados para la Vista de Historial de Listas de Empaque
   const [historySearchTerm, setHistorySearchTerm] = useState('');
+  const debouncedHistorySearchTerm = useDebouncedValue(historySearchTerm, 250);
   const [historyStatusFilter, setHistoryStatusFilter] = useState('TODAS');
+
+  // Límites visuales progresivos para equipos de gama baja
+  const [visibleEmpaqueItemsLimit, setVisibleEmpaqueItemsLimit] = useState(25);
+  const [visiblePendingArrivalLimit, setVisiblePendingArrivalLimit] = useState(25);
+  const [visiblePackagesLimit, setVisiblePackagesLimit] = useState(20);
+  const [visibleHistoryLimit, setVisibleHistoryLimit] = useState(24);
 
   // Estado del Modal Rojo Grande de Notificación cuando faltan productos por empacar/despachar al intentar cerrar
   const [incompleteCloseWarningModal, setIncompleteCloseWarningModal] = useState(null);
@@ -335,10 +358,25 @@ const PackingListsModal = () => {
     };
   }, [activePackingList?.pedidoNum]);
 
+  // Reset de límites progresivos al cambiar filtros o pedido activo
+  useEffect(() => {
+    setVisibleEmpaqueItemsLimit(25);
+    setVisiblePackagesLimit(20);
+  }, [activePackingList?.id, debouncedFilterProductSearch]);
+
+  useEffect(() => {
+    setVisiblePendingArrivalLimit(25);
+  }, [activePackingList?.id, selectedPendingAreaFilter, debouncedPendingArrivalSearch]);
+
+  useEffect(() => {
+    setVisibleHistoryLimit(24);
+  }, [debouncedHistorySearchTerm, historyStatusFilter, mainViewTab]);
+
   /**
    * 1. FILTRADO DE PEDIDOS CON PRODUCTOS EN 'EMPAQUE' (Y TOTAL DEL PEDIDO EN PLANTA):
    */
   const eligibleEmpaqueOrdersSummary = useMemo(() => {
+    if (isMinimized) return [];
     const map = new Map();
 
     const totalByPedidoMap = new Map();
@@ -372,24 +410,25 @@ const PackingListsModal = () => {
     return Array.from(map.values()).sort(
       (a, b) => b.empaqueItemsCount - a.empaqueItemsCount
     );
-  }, [orders]);
+  }, [orders, isMinimized]);
 
   // Sugerencias en el buscador superior
   const filteredOrderSuggestions = useMemo(() => {
-    const q = searchPedidoInput.trim().toUpperCase();
+    if (isMinimized) return [];
+    const q = debouncedSearchPedidoInput.trim().toUpperCase();
     if (!q) return eligibleEmpaqueOrdersSummary;
     return eligibleEmpaqueOrdersSummary.filter(
       (item) =>
         item.pedidoNum.includes(q) ||
         (item.cliente && item.cliente.toUpperCase().includes(q))
     );
-  }, [eligibleEmpaqueOrdersSummary, searchPedidoInput]);
+  }, [eligibleEmpaqueOrdersSummary, debouncedSearchPedidoInput, isMinimized]);
 
   /**
    * PANORAMA COMPLETO DEL PEDIDO ACTIVO
    */
   const orderPanorama = useMemo(() => {
-    if (!activePackingList?.pedidoNum) {
+    if (isMinimized || !activePackingList?.pedidoNum) {
       return {
         totalOrderItemsCount: 0,
         totalOrderUnitsCount: 0,
@@ -549,10 +588,11 @@ const PackingListsModal = () => {
       pendingArrivalItems: pendingInOtherPlantAreasArr,
       pendingByAreaList
     };
-  }, [activePackingList, orders, erpOrderRows]);
+  }, [activePackingList, orders, erpOrderRows, isMinimized]);
 
   const filteredPendingArrivalItems = useMemo(() => {
-    const q = pendingArrivalSearch.trim().toUpperCase();
+    if (isMinimized) return [];
+    const q = debouncedPendingArrivalSearch.trim().toUpperCase();
     return (orderPanorama.pendingArrivalItems || []).filter((item) => {
       if (
         selectedPendingAreaFilter !== 'TODAS' &&
@@ -567,13 +607,13 @@ const PackingListsModal = () => {
         item.areaActual.toUpperCase().includes(q)
       );
     });
-  }, [orderPanorama.pendingArrivalItems, selectedPendingAreaFilter, pendingArrivalSearch]);
+  }, [orderPanorama.pendingArrivalItems, selectedPendingAreaFilter, debouncedPendingArrivalSearch, isMinimized]);
 
   /**
    * Catálogo estricto de productos en 'EMPAQUE' listos para asignar a bultos/QR
    */
   const orderProductsInEmpaque = useMemo(() => {
-    if (!activePackingList?.pedidoNum) return [];
+    if (isMinimized || !activePackingList?.pedidoNum) return [];
     const targetPed = String(activePackingList.pedidoNum).trim().toUpperCase();
 
     const strictEmpaqueOrders = (orders || []).filter(
@@ -634,7 +674,7 @@ const PackingListsModal = () => {
         isFullyPacked
       };
     });
-  }, [activePackingList, orders]);
+  }, [activePackingList, orders, isMinimized]);
 
   // Inicializar valores por defecto de la calculadora para cada ítem pendiente en Empaque (Sin abrir paneles avanzados por defecto para no sobrecargar)
   useEffect(() => {
@@ -699,7 +739,8 @@ const PackingListsModal = () => {
   };
 
   const pendingEmpaqueProducts = useMemo(() => {
-    const q = filterProductSearch.trim().toUpperCase();
+    if (isMinimized) return [];
+    const q = debouncedFilterProductSearch.trim().toUpperCase();
     return orderProductsInEmpaque.filter((item) => {
       if (item.isFullyPacked || item.cantidadPendiente <= 0) return false;
       if (!q) return true;
@@ -708,13 +749,25 @@ const PackingListsModal = () => {
         item.nombre.toUpperCase().includes(q)
       );
     });
-  }, [orderProductsInEmpaque, filterProductSearch]);
+  }, [orderProductsInEmpaque, debouncedFilterProductSearch, isMinimized]);
 
   const completedEmpaqueProductsReadyForDispatch = useMemo(() => {
+    if (isMinimized) return [];
     return orderProductsInEmpaque.filter((item) => item.isFullyPacked);
-  }, [orderProductsInEmpaque]);
+  }, [orderProductsInEmpaque, isMinimized]);
 
   const packingStats = useMemo(() => {
+    if (isMinimized) {
+      return {
+        totalReferenciasEnEmpaque: 0,
+        referenciasCompletas: 0,
+        referenciasPendientesCount: 0,
+        totalUnidadesEnEmpaque: 0,
+        totalUnidadesEmpacadas: 0,
+        totalUnidadesPendientes: 0,
+        pctUnidades: 0
+      };
+    }
     const totalReferenciasEnEmpaque = orderProductsInEmpaque.length;
     const referenciasCompletas = completedEmpaqueProductsReadyForDispatch.length;
     const referenciasPendientesCount = pendingEmpaqueProducts.length;
@@ -774,7 +827,8 @@ const PackingListsModal = () => {
     completedEmpaqueProductsReadyForDispatch,
     pendingEmpaqueProducts,
     activePackingList,
-    orderPanorama
+    orderPanorama,
+    isMinimized
   ]);
 
   const handleCreateOrOpenPackingList = (pedidoNumRaw, clienteRaw = '') => {
@@ -1070,7 +1124,7 @@ const PackingListsModal = () => {
         return;
       }
 
-      const subGroupId = `SUBGRP_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const subGroupId = makeValidUuid();
 
       for (let i = 0; i < numSubpaquetes; i++) {
         const nextNum = currentPackages.length + 1;
@@ -1078,7 +1132,7 @@ const PackingListsModal = () => {
         const subLabel = `SUBPAQUETE ${i + 1} DE ${numSubpaquetes}`;
 
         currentPackages.push({
-          id: `PKG_${activePackingList.pedidoNum}_${Date.now()}_SUB_${i}_${Math.random().toString(36).slice(2, 7)}`,
+          id: makeValidUuid(),
           consecutivo: nextNum,
           codigoPaquete: `${tipoUpper} #${numPadded}`,
           tipoEmpaque: tipoUpper,
@@ -1129,7 +1183,7 @@ const PackingListsModal = () => {
         const nextNum = currentPackages.length + 1;
         const numPadded = String(nextNum).padStart(2, '0');
         currentPackages.push({
-          id: `PKG_${activePackingList.pedidoNum}_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`,
+          id: makeValidUuid(),
           consecutivo: nextNum,
           codigoPaquete: `${tipoUpper} #${numPadded}`,
           tipoEmpaque: tipoUpper,
@@ -1216,7 +1270,7 @@ const PackingListsModal = () => {
         const nextNum = currentPackages.length + 1;
         const numPadded = String(nextNum).padStart(2, '0');
         currentPackages.push({
-          id: `PKG_${activePackingList.pedidoNum}_${Date.now()}_MIX_${Math.random().toString(36).slice(2, 7)}`,
+          id: makeValidUuid(),
           consecutivo: nextNum,
           codigoPaquete: `${tipoUpper} #${numPadded}`,
           tipoEmpaque: tipoUpper,
@@ -1357,7 +1411,7 @@ const PackingListsModal = () => {
           bultosProducto: bultosDeEsteItem,
           fechaTransferenciaDespachos: nowIso
         },
-        packingListSnapshot: updatedListSnapshot || undefined,
+        packingListSnapshot: updatedListSnapshot || null,
         historial: [...(ord.historial || []), historyEntry]
       };
 
@@ -1366,8 +1420,12 @@ const PackingListsModal = () => {
     });
 
     setOrders(updatedOrders);
-    for (const oSync of ordersToSync) {
-      await syncOrderToSupabase(oSync);
+    if (syncOrdersBatchToSupabase) {
+      await syncOrdersBatchToSupabase(ordersToSync);
+    } else {
+      for (const oSync of ordersToSync) {
+        await syncOrderToSupabase(oSync);
+      }
     }
 
     if (updatedListSnapshot) {
@@ -2091,7 +2149,8 @@ const PackingListsModal = () => {
   };
 
   const enrichedHistoryLists = useMemo(() => {
-    const q = historySearchTerm.trim().toUpperCase();
+    if (isMinimized) return [];
+    const q = debouncedHistorySearchTerm.trim().toUpperCase();
     return (packingLists || [])
       .map((list) => {
         const pedNum = String(list.pedidoNum || '').trim().toUpperCase();
@@ -2152,7 +2211,7 @@ const PackingListsModal = () => {
           String(item.cliente || '').toUpperCase().includes(q)
         );
       });
-  }, [packingLists, orders, historySearchTerm, historyStatusFilter]);
+  }, [packingLists, orders, debouncedHistorySearchTerm, historyStatusFilter, isMinimized]);
 
   // Si alguna lista activa ya tiene 100% de sus productos empacados y transferidos a Despachos (0 en Empaque y 0 por llegar),
   // actualizar su estado a TERMINADA y sincronizarla con la nube automáticamente.
@@ -2163,6 +2222,9 @@ const PackingListsModal = () => {
     const updatedAll = packingLists.map((list) => {
       if (list.estadoLista === 'TERMINADA' || list.reabiertaManual) return list;
       const pedNum = String(list.pedidoNum || '').trim().toUpperCase();
+      if (!pedNum) return list;
+      const guardKey = `${pedNum}::${list.packages?.length || 0}`;
+      if (autoFinalizedGuardRef.current.has(guardKey)) return list;
       const plantOrdersForPed = orders.filter(
         (o) => o && String(o.pedidoNum || '').trim().toUpperCase() === pedNum
       );
@@ -2183,6 +2245,7 @@ const PackingListsModal = () => {
         pendingOtherAreas.length === 0 &&
         inDespachosOrDone.length > 0
       ) {
+        autoFinalizedGuardRef.current.add(guardKey);
         const closedObj = {
           ...list,
           id: `PACKLIST_PED_${pedNum}`,
@@ -2198,14 +2261,18 @@ const PackingListsModal = () => {
 
     if (listsToFinalize.length > 0) {
       setPackingLists(updatedAll);
-      listsToFinalize.forEach((l) => syncPackingListToSupabase(l));
+      if (syncPackingListsBatchToSupabase) {
+        syncPackingListsBatchToSupabase(listsToFinalize);
+      } else {
+        listsToFinalize.forEach((l) => syncPackingListToSupabase(l));
+      }
     }
-  }, [orders, packingLists, setPackingLists, syncPackingListToSupabase]);
+  }, [orders, packingLists, setPackingLists, syncPackingListToSupabase, syncPackingListsBatchToSupabase]);
 
-  return (
-    <>
+  if (isMinimized) {
+    return (
       <MinimizedWindowDock
-        isMinimized={isMinimized}
+        isMinimized={true}
         title="Lista de Empaque"
         subtitle={
           activePackingList
@@ -2217,16 +2284,16 @@ const PackingListsModal = () => {
         onRestore={() => setIsMinimized(false)}
         onClose={() => setShowPackingListsModal(false)}
       />
+    );
+  }
 
+  return (
+    <>
       <div
-        className={`${
-          isMinimized
-            ? 'hidden'
-            : 'fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[100] flex items-center justify-center overflow-hidden'
-        } ${isMaximized ? 'p-0' : 'p-2 md:p-5'}`}
+        className={`fixed inset-0 bg-slate-900/75 z-[100] flex items-center justify-center overflow-hidden ${isMaximized ? 'p-0' : 'p-2 md:p-5'}`}
       >
         <div
-          className={`bg-[#F4F5F7] dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden transition-all duration-200 ${
+          className={`bg-[#F4F5F7] dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden ${
             isMaximized
               ? 'w-screen h-screen rounded-none'
               : 'w-[90vw] h-[85vh] rounded-2xl shadow-xl'
@@ -2485,7 +2552,7 @@ const PackingListsModal = () => {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                    {enrichedHistoryLists.map((list) => (
+                    {enrichedHistoryLists.slice(0, visibleHistoryLimit).map((list) => (
                       <div
                         key={list.id}
                         className={`rounded-2xl border-2 p-5 flex flex-col justify-between gap-4 transition-all shadow-md ${
@@ -2615,6 +2682,17 @@ const PackingListsModal = () => {
                         </div>
                       </div>
                     ))}
+                    {enrichedHistoryLists.length > visibleHistoryLimit && (
+                      <div className="col-span-full flex justify-center pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setVisibleHistoryLimit((prev) => prev + 24)}
+                          className="px-5 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-800 dark:text-amber-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                        >
+                          Cargar más listas de empaque ({enrichedHistoryLists.length - visibleHistoryLimit} restantes)
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -2832,7 +2910,7 @@ const PackingListsModal = () => {
                                 completedEmpaqueProductsReadyForDispatch
                               )
                             }
-                            className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs md:text-sm uppercase tracking-wider flex items-center gap-2 shadow-lg border-2 border-emerald-300 transition-all animate-pulse cursor-pointer"
+                            className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs md:text-sm uppercase tracking-wider flex items-center gap-2 shadow-lg border-2 border-emerald-300 transition-colors cursor-pointer"
                           >
                             <Truck size={18} />
                             <span>
@@ -2972,7 +3050,7 @@ const PackingListsModal = () => {
                         <MapPin
                           className={
                             orderPanorama.pendingArrivalItems.length > 0
-                              ? 'text-rose-400 animate-bounce'
+                              ? 'text-rose-400'
                               : 'text-emerald-400'
                           }
                           size={30}
@@ -3027,7 +3105,8 @@ const PackingListsModal = () => {
                           </p>
                         </div>
                       ) : (
-                        pendingEmpaqueProducts.map((prod) => {
+                        <>
+                          {pendingEmpaqueProducts.slice(0, visibleEmpaqueItemsLimit).map((prod) => {
                           const calc = itemCalculators[prod.itemKey] || {
                             openPanel: null,
                             mode: 'LOTES_IGUALES',
@@ -3575,8 +3654,18 @@ const PackingListsModal = () => {
                               )}
                             </div>
                           );
-                        })
-                      )}
+                        })}
+                        {pendingEmpaqueProducts.length > visibleEmpaqueItemsLimit && (
+                          <button
+                            type="button"
+                            onClick={() => setVisibleEmpaqueItemsLimit((prev) => prev + 25)}
+                            className="w-full py-2.5 px-4 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-800 dark:text-amber-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                          >
+                            Mostrar más productos por empacar ({pendingEmpaqueProducts.length - visibleEmpaqueItemsLimit} restantes)
+                          </button>
+                        )}
+                      </>
+                    )}
                     </div>
                   </div>
 
@@ -3773,7 +3862,7 @@ const PackingListsModal = () => {
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[var(--color-border)] text-sm">
-                                  {filteredPendingArrivalItems.map((it) => (
+                                  {filteredPendingArrivalItems.slice(0, visiblePendingArrivalLimit).map((it) => (
                                     <tr
                                       key={it.id}
                                       className="hover:bg-amber-500/[0.04] transition-colors"
@@ -3801,6 +3890,19 @@ const PackingListsModal = () => {
                                       </td>
                                     </tr>
                                   ))}
+                                  {filteredPendingArrivalItems.length > visiblePendingArrivalLimit && (
+                                    <tr>
+                                      <td colSpan={5} className="p-3 text-center">
+                                        <button
+                                          type="button"
+                                          onClick={() => setVisiblePendingArrivalLimit((prev) => prev + 25)}
+                                          className="px-5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-700 dark:text-rose-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                                        >
+                                          Mostrar más productos pendientes ({filteredPendingArrivalItems.length - visiblePendingArrivalLimit} restantes)
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  )}
                                 </tbody>
                               </table>
                             </div>
@@ -3855,7 +3957,7 @@ const PackingListsModal = () => {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[var(--color-border)] text-sm">
-                            {(activePackingList.packages || []).map((pkg, pkgIdx) => {
+                            {(activePackingList.packages || []).slice(0, visiblePackagesLimit).map((pkg, pkgIdx) => {
                               const items = Array.isArray(pkg.items) ? pkg.items : [];
                               const totalPackages = (activePackingList.packages || []).length;
                               const qrPayload = buildPackageQRText(
@@ -3968,7 +4070,8 @@ const PackingListsModal = () => {
                                         className="p-4 align-middle text-center bg-[var(--color-base)]/20"
                                       >
                                         <div className="flex flex-col items-center justify-center gap-2.5">
-                                          <div
+                                          <button
+                                            type="button"
                                             onClick={() =>
                                               setQrPreviewPkg({
                                                 pkg,
@@ -3977,14 +4080,12 @@ const PackingListsModal = () => {
                                                 qrPayload
                                               })
                                             }
-                                            className="cursor-pointer group relative inline-block"
+                                            className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-slate-800 border-2 border-indigo-500/40 text-indigo-700 dark:text-indigo-300 text-xs font-black uppercase flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
                                             title="Haz clic para ver e imprimir el Código QR individual de este bulto"
                                           >
-                                            <QRCodeSVG value={qrPayload} size={88} />
-                                            <div className="mt-1.5 text-xs font-black text-indigo-700 dark:text-indigo-400 group-hover:underline flex items-center justify-center gap-1">
-                                              <Eye size={14} /> Ver QR Bulto #{numPadded}
-                                            </div>
-                                          </div>
+                                            <QrCode size={16} />
+                                            <span>Ver QR Bulto #{numPadded}</span>
+                                          </button>
 
                                           <div className="flex items-center gap-2">
                                             <button
@@ -4010,6 +4111,19 @@ const PackingListsModal = () => {
                                 );
                               });
                             })}
+                            {(activePackingList.packages || []).length > visiblePackagesLimit && (
+                              <tr>
+                                <td colSpan={5} className="p-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => setVisiblePackagesLimit((prev) => prev + 20)}
+                                    className="px-5 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                                  >
+                                    Cargar más bultos ({(activePackingList.packages || []).length - visiblePackagesLimit} restantes)
+                                  </button>
+                                </td>
+                              </tr>
+                            )}
                           </tbody>
                         </table>
                       </div>
@@ -4025,10 +4139,10 @@ const PackingListsModal = () => {
         {/* NOTIFICACIÓN ROJA, GRANDE Y VISIBLE AL INTENTAR CERRAR LISTA CON PRODUCTOS FALTANTES */}
         {/* ==================================================================================== */}
         {incompleteCloseWarningModal && (
-          <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[140] flex items-center justify-center p-4 animate-in fade-in duration-200">
-            <div className="bg-red-950 border-4 border-red-500 rounded-3xl max-w-2xl w-full p-6 md:p-8 shadow-2xl text-white space-y-5 animate-in zoom-in-95 duration-200">
+          <div className="fixed inset-0 bg-slate-950/85 z-[140] flex items-center justify-center p-4 animate-in fade-in duration-150">
+            <div className="bg-red-950 border-4 border-red-500 rounded-3xl max-w-2xl w-full p-6 md:p-8 shadow-2xl text-white space-y-5 animate-in zoom-in-95 duration-150">
               <div className="flex items-center gap-4 border-b border-red-500/40 pb-4">
-                <div className="w-16 h-16 rounded-2xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-lg border-2 border-red-300 animate-pulse">
+                <div className="w-16 h-16 rounded-2xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-lg border-2 border-red-300">
                   <AlertOctagon size={40} strokeWidth={2.5} />
                 </div>
                 <div>

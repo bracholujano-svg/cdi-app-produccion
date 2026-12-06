@@ -28,6 +28,7 @@ import {
 import { supabase } from '../supabaseClient';
 import EtpCopilotForm from './forms/EtpCopilotForm';
 import OperarioPasoDos from './forms/OperarioPasoDos';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { verifySupervisorCredentials, formatSafeErrorMessage, validateSafeText } from '../utils/security';
 import {
   sanitizePostgrestSearchTerm,
@@ -153,7 +154,8 @@ export default function SCEntonacion({
   onClose,
   supervisorProfile,
   scannedQrTarget,
-  setScannedQrTarget
+  setScannedQrTarget,
+  isMinimized = false
 }) {
   // Estados para la Vista 1 (Buscador)
   const [sistemaColor, setSistemaColor] = useState('PANTONE');
@@ -190,6 +192,8 @@ export default function SCEntonacion({
   const [catalogColors, setCatalogColors] = useState([]);
   const [catalogFilter, setCatalogFilter] = useState('TODOS'); // 'TODOS' | 'APROBADOS' | 'ENSAYOS' | 'REVISION'
   const [catalogSearch, setCatalogSearch] = useState('');
+  const debouncedCatalogSearch = useDebouncedValue(catalogSearch, 250);
+  const [visibleCatalogLimit, setVisibleCatalogLimit] = useState(30);
   const [isLoadingCatalog, setIsLoadingCatalog] = useState(false);
   const [cameFromCatalog, setCameFromCatalog] = useState(false);
   const [currentView, setCurrentView] = useState('inicio'); // 'inicio' | 'catalogo' | 'detalle' | 'formulacion'
@@ -1243,7 +1247,12 @@ export default function SCEntonacion({
   }, [fichaConsolidada]);
 
   // Filtrado de colores en el Catálogo (Todos, Aprobados, Revisión, Ensayos/Pruebas)
+  useEffect(() => {
+    setVisibleCatalogLimit(30);
+  }, [catalogFilter, debouncedCatalogSearch, showCatalogModal]);
+
   const filteredCatalogColors = useMemo(() => {
+    if (isMinimized) return [];
     return catalogColors.filter((c) => {
       const proc = c.procedimiento_preparacion || {};
       const isEnsayo = Boolean(
@@ -1262,8 +1271,8 @@ export default function SCEntonacion({
         return false;
       }
 
-      if (catalogSearch.trim()) {
-        const term = catalogSearch.trim().toUpperCase();
+      if (debouncedCatalogSearch.trim()) {
+        const term = debouncedCatalogSearch.trim().toUpperCase();
         const codeMatch = String(c.codigo_objetivo || '').toUpperCase().includes(term);
         const sysMatch = String(c.sistema_color || '').toUpperCase().includes(term);
         const cliMatch = String(proc.cliente || '').toUpperCase().includes(term);
@@ -1272,7 +1281,7 @@ export default function SCEntonacion({
 
       return true;
     });
-  }, [catalogColors, catalogFilter, catalogSearch]);
+  }, [catalogColors, catalogFilter, debouncedCatalogSearch, isMinimized]);
 
   // ============================================================================
   // RENDERIZADO DEL MODAL UNIFICADO DE SEGURIDAD (CLAVE SUPERVISOR / ADMIN)
@@ -1288,7 +1297,7 @@ export default function SCEntonacion({
       : '';
 
     return (
-      <div className="fixed inset-0 z-[260] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
+      <div className="fixed inset-0 z-[260] bg-slate-950/80 flex items-center justify-center p-4 animate-in fade-in duration-150">
         <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-md w-full shadow-2xl border-2 border-slate-200 dark:border-slate-700 space-y-4">
           <div className="flex items-start gap-3.5">
             <div
@@ -1449,25 +1458,23 @@ export default function SCEntonacion({
     const dataObj = printConfigModal.dataToPrint || fichaConsolidada || {};
 
     return (
-      <div className="fixed inset-0 z-[250] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150">
-        <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-3xl w-full shadow-2xl border-2 border-slate-200 dark:border-slate-700 overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="fixed inset-0 z-[250] bg-slate-900/75 flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150">
+        <div className="bg-white dark:bg-[#111827] rounded-2xl max-w-3xl w-full shadow-xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh]">
           {/* Cabecera del Configurador */}
-          <div className="p-5 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800 shrink-0">
-            <div className="flex items-center gap-3">
-              <div
-                className={`p-2.5 rounded-2xl ${
-                  isLabel ? 'bg-emerald-500 text-slate-950' : 'bg-indigo-600 text-white'
-                }`}
-              >
-                <Printer size={22} />
-              </div>
-              <div>
+          <div className="px-5 py-4 bg-[#1E293B] text-white flex items-center justify-between border-b border-[#D4AF37]/30 shrink-0">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <img
+                src="/cdi-logo.png"
+                alt="CDI Exhibiciones"
+                className="h-9 w-auto object-contain drop-shadow-sm shrink-0"
+              />
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded bg-slate-800 text-emerald-400 border border-slate-700">
+                  <span className="text-[10px] font-semibold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-[#2E435B] text-[#D4AF37] border border-[#D4AF37]/30">
                     Configurador de Impresión Industrial
                   </span>
                 </div>
-                <h3 className="text-lg sm:text-xl font-black uppercase tracking-tight mt-0.5">
+                <h3 className="text-base sm:text-lg font-bold text-white uppercase tracking-tight mt-1 truncate">
                   {isLabel
                     ? 'Imprimir Etiqueta de Muestra / Color (Térmica o Hoja)'
                     : 'Imprimir Ficha Técnica Completa de Producción'}
@@ -1477,41 +1484,41 @@ export default function SCEntonacion({
             <button
               type="button"
               onClick={() => setPrintConfigModal((prev) => ({ ...prev, isOpen: false }))}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
+              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer shrink-0"
             >
-              <X size={20} />
+              <X size={18} />
             </button>
           </div>
 
-          {/* Cambio rápido entre Etiqueta de Muestra y Ficha Técnica */}
-          <div className="px-5 pt-4 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex gap-2 pb-3">
+          {/* Cambio rápido entre Etiqueta de Muestra y Ficha Técnica (Segmented Control) */}
+          <div className="px-5 py-3 bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center bg-slate-200/75 dark:bg-slate-800/90 p-1 rounded-xl border border-slate-300/60 dark:border-slate-700/80">
               <button
                 type="button"
                 onClick={() => setPrintConfigModal((prev) => ({ ...prev, mode: 'label' }))}
-                className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all cursor-pointer ${
                   isLabel
-                    ? 'bg-emerald-600 text-white shadow'
-                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                    ? 'bg-white dark:bg-[#1E293B] text-[#0F172A] dark:text-white shadow-xs border-b-2 border-[#D4AF37]'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
-                🏷️ Etiqueta de Muestra (100×80 / Térmica)
+                Etiqueta de Muestra (100×80 / Térmica)
               </button>
               <button
                 type="button"
                 onClick={() => setPrintConfigModal((prev) => ({ ...prev, mode: 'sheet' }))}
-                className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all cursor-pointer ${
                   !isLabel
-                    ? 'bg-indigo-600 text-white shadow'
-                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                    ? 'bg-white dark:bg-[#1E293B] text-[#0F172A] dark:text-white shadow-xs border-b-2 border-[#D4AF37]'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
-                📄 Ficha Técnica Completa (Carta / A4 / Oficio)
+                Ficha Técnica Completa (Carta / A4 / Oficio)
               </button>
             </div>
-            <div className="pb-3 text-xs font-black text-slate-600 dark:text-slate-300">
+            <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
               Color:{' '}
-              <span className="text-indigo-600 dark:text-indigo-400">
+              <span className="font-bold text-[#1E293B] dark:text-[#D4AF37]">
                 {dataObj.sistema_color || dataObj.sistemaCatalogo}{' '}
                 {dataObj.codigo_color || dataObj.codigoColor || dataObj.codigo_objetivo}
               </span>
@@ -1525,14 +1532,14 @@ export default function SCEntonacion({
               <div className="md:col-span-7 space-y-4">
                 {/* 1. Selección del Tamaño de Papel / Etiqueta */}
                 <div>
-                  <label className="block text-xs font-black uppercase text-slate-700 dark:text-slate-200 mb-1.5 flex items-center gap-1.5">
-                    <Maximize2 size={14} className="text-indigo-600" />
+                  <label className="block text-xs font-bold uppercase text-slate-700 dark:text-slate-200 mb-1.5 flex items-center gap-1.5">
+                    <Maximize2 size={14} className="text-[#2E435B] dark:text-[#D4AF37]" />
                     1. Selecciona el Tamaño de Etiqueta o Tipo de Hoja
                   </label>
                   <select
                     value={activeCfg.presetId}
                     onChange={(e) => updateActivePrintSettings({ presetId: e.target.value })}
-                    className="w-full px-3.5 py-3 rounded-xl border-2 border-indigo-500/60 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-black outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold outline-none focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/30 cursor-pointer"
                   >
                     <optgroup label="🏷️ Etiquetas para Impresora Térmica (Rollo / Zebra / TSC)">
                       {LABEL_PAGE_PRESETS.filter((p) => p.category === 'termica').map((p) => (
@@ -1560,7 +1567,7 @@ export default function SCEntonacion({
                   {/* Botones de Acceso Rápido a los formatos más usados en planta */}
                   <div className="flex flex-wrap gap-1.5 mt-2">
                     {[
-                      { id: '100x80', tag: '⭐ 100×80 mm (Estándar)' },
+                      { id: '100x80', tag: '100×80 mm (Estándar)' },
                       { id: '100x50', tag: '100×50 mm' },
                       { id: '80x50', tag: '80×50 mm' },
                       { id: 'letter', tag: 'Hoja Carta' },
@@ -1571,10 +1578,10 @@ export default function SCEntonacion({
                         key={quick.id}
                         type="button"
                         onClick={() => updateActivePrintSettings({ presetId: quick.id })}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black uppercase border transition-colors cursor-pointer ${
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold uppercase tabular-nums border transition-colors cursor-pointer ${
                           activeCfg.presetId === quick.id
-                            ? 'bg-indigo-600 text-white border-indigo-600'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-indigo-400'
+                            ? 'bg-[#1E293B] text-white border-[#1E293B] shadow-2xs'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-[#2E435B]'
                         }`}
                       >
                         {quick.tag}
@@ -1585,9 +1592,9 @@ export default function SCEntonacion({
 
                 {/* Campos de Ancho x Alto si eligió Tamaño Personalizado */}
                 {activeCfg.presetId === 'custom' && (
-                  <div className="grid grid-cols-2 gap-3 p-3.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800">
+                  <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                     <div>
-                      <label className="block text-[11px] font-black uppercase text-indigo-900 dark:text-indigo-300 mb-1">
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
                         Ancho de Hoja / Etiqueta (mm)
                       </label>
                       <input
@@ -1598,11 +1605,11 @@ export default function SCEntonacion({
                         onChange={(e) =>
                           updateActivePrintSettings({ customWidthMm: Number(e.target.value) })
                         }
-                        className="w-full px-3 py-2 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-black text-sm text-center"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold tabular-nums text-sm text-center focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/30 outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-black uppercase text-indigo-900 dark:text-indigo-300 mb-1">
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
                         Alto de Hoja / Etiqueta (mm)
                       </label>
                       <input
@@ -1613,7 +1620,7 @@ export default function SCEntonacion({
                         onChange={(e) =>
                           updateActivePrintSettings({ customHeightMm: Number(e.target.value) })
                         }
-                        className="w-full px-3 py-2 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-black text-sm text-center"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold tabular-nums text-sm text-center focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/30 outline-none"
                       />
                     </div>
                   </div>
@@ -1622,16 +1629,16 @@ export default function SCEntonacion({
                 {/* 2. Orientación y Márgenes */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-black uppercase text-slate-700 dark:text-slate-200 mb-1">
+                    <label className="block text-xs font-bold uppercase text-slate-700 dark:text-slate-200 mb-1">
                       2. Orientación de Impresión
                     </label>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => updateActivePrintSettings({ orientation: 'landscape' })}
-                        className={`py-2.5 px-3 rounded-xl text-xs font-black uppercase border transition-all cursor-pointer ${
+                        className={`py-2 px-3 rounded-lg text-xs font-semibold uppercase border transition-all cursor-pointer ${
                           activeCfg.orientation === 'landscape'
-                            ? 'bg-slate-900 text-white dark:bg-indigo-600 border-slate-900'
+                            ? 'bg-[#1E293B] text-white border-[#1E293B]'
                             : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                         }`}
                       >
@@ -1640,9 +1647,9 @@ export default function SCEntonacion({
                       <button
                         type="button"
                         onClick={() => updateActivePrintSettings({ orientation: 'portrait' })}
-                        className={`py-2.5 px-3 rounded-xl text-xs font-black uppercase border transition-all cursor-pointer ${
+                        className={`py-2 px-3 rounded-lg text-xs font-semibold uppercase border transition-all cursor-pointer ${
                           activeCfg.orientation === 'portrait'
-                            ? 'bg-slate-900 text-white dark:bg-indigo-600 border-slate-900'
+                            ? 'bg-[#1E293B] text-white border-[#1E293B]'
                             : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                         }`}
                       >
@@ -1652,7 +1659,7 @@ export default function SCEntonacion({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-black uppercase text-slate-700 dark:text-slate-200 mb-1">
+                    <label className="block text-xs font-bold uppercase text-slate-700 dark:text-slate-200 mb-1">
                       3. Márgenes de Hoja
                     </label>
                     <select
@@ -1660,7 +1667,7 @@ export default function SCEntonacion({
                       onChange={(e) =>
                         updateActivePrintSettings({ marginMm: Number(e.target.value) })
                       }
-                      className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-black outline-none cursor-pointer"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold tabular-nums outline-none focus:border-[#2E435B] cursor-pointer"
                     >
                       <option value={0}>Sin margen (0 mm — Llenar 100% al borde)</option>
                       <option value={1.5}>Tamaño Completo (1.5 mm — Ideal 100×80)</option>
@@ -1673,10 +1680,10 @@ export default function SCEntonacion({
                 </div>
 
                 {/* 3. Escala, Formato y Ajuste a Tamaño de Hoja */}
-                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-3">
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-black uppercase text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                      <Sliders size={14} className="text-emerald-600" />
+                    <span className="text-xs font-bold uppercase text-slate-700 dark:text-slate-200 flex items-center gap-1.5 tabular-nums">
+                      <Sliders size={14} className="text-[#2E435B] dark:text-[#D4AF37]" />
                       4. Escala y Ajuste a Tamaño Completo ({activeCfg.scalePct}%)
                     </span>
                     <div className="flex items-center gap-2">
@@ -1692,7 +1699,7 @@ export default function SCEntonacion({
                               density: 'compacta'
                             })
                           }
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black uppercase shadow-xs cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-[#2E435B] hover:bg-[#1E293B] text-white text-[10px] font-semibold uppercase shadow-2xs cursor-pointer"
                         >
                           ⛶ Expandir 100% Etiqueta 100×80
                         </button>
@@ -1700,7 +1707,7 @@ export default function SCEntonacion({
                       <button
                         type="button"
                         onClick={() => updateActivePrintSettings({ scalePct: 100 })}
-                        className="text-[11px] font-black text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                        className="text-[11px] font-semibold text-[#2E435B] dark:text-[#D4AF37] hover:underline cursor-pointer"
                       >
                         Restablecer 100%
                       </button>
@@ -1708,7 +1715,7 @@ export default function SCEntonacion({
                   </div>
 
                   <div className="flex items-center gap-3">
-                    <span className="text-xs font-bold text-slate-400">60%</span>
+                    <span className="text-xs font-semibold tabular-nums text-slate-400">60%</span>
                     <input
                       type="range"
                       min={60}
@@ -1718,9 +1725,9 @@ export default function SCEntonacion({
                       onChange={(e) =>
                         updateActivePrintSettings({ scalePct: Number(e.target.value) })
                       }
-                      className="flex-1 accent-indigo-600 cursor-pointer"
+                      className="flex-1 accent-[#1E293B] dark:accent-[#D4AF37] cursor-pointer"
                     />
-                    <span className="text-xs font-bold text-slate-400">150%</span>
+                    <span className="text-xs font-semibold tabular-nums text-slate-400">150%</span>
                     <input
                       type="number"
                       min={60}
@@ -1729,7 +1736,7 @@ export default function SCEntonacion({
                       onChange={(e) =>
                         updateActivePrintSettings({ scalePct: Number(e.target.value) || 100 })
                       }
-                      className="w-16 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-center font-black text-xs text-slate-900 dark:text-white"
+                      className="w-16 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-center font-bold tabular-nums text-xs text-slate-900 dark:text-white focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/30 outline-none"
                     />
                   </div>
 
@@ -1740,30 +1747,30 @@ export default function SCEntonacion({
                       onChange={(e) =>
                         updateActivePrintSettings({ fitToPage: e.target.checked })
                       }
-                      className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                      className="w-4 h-4 rounded accent-[#1E293B] cursor-pointer"
                     />
-                    <span className="text-xs font-black text-slate-700 dark:text-slate-200">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
                       Expandir al 100% del área útil de la etiqueta ({resolved.pageWidthMm}×{resolved.pageHeightMm} mm) sin reducir al centro
                     </span>
                   </label>
 
                   {isLabel ? (
                     <div className="pt-1">
-                      <label className="block text-[11px] font-black uppercase text-slate-500 dark:text-slate-400 mb-1">
-                        Diseño de Etiqueta de Muestra (Sin Receta y Sin QR para Mayor Claridad):
+                      <label className="block text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">
+                        Diseño de Etiqueta de Muestra:
                       </label>
                       <div className="grid grid-cols-2 gap-2">
                         {[
-                          { id: 'compacta', label: '⭐ Tamaño Completo 100×80 (Sistema + Código + Brillo + Notas)' },
+                          { id: 'compacta', label: 'Tamaño Completo 100×80 (Sistema + Código + Brillo)' },
                           { id: 'mini_qr', label: 'Mini Compacta (60×40 / 50×25 mm)' }
                         ].map((d) => (
                           <button
                             key={d.id}
                             type="button"
                             onClick={() => updateActivePrintSettings({ density: d.id })}
-                            className={`py-2 px-2.5 rounded-xl text-[11px] font-black uppercase border transition-all cursor-pointer ${
+                            className={`py-2 px-2.5 rounded-lg text-[11px] font-semibold uppercase border transition-all cursor-pointer ${
                               activeCfg.density === d.id
-                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                ? 'bg-[#1E293B] text-white border-[#1E293B]'
                                 : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                             }`}
                           >
@@ -1774,7 +1781,7 @@ export default function SCEntonacion({
                     </div>
                   ) : (
                     <div className="pt-1">
-                      <label className="block text-[11px] font-black uppercase text-slate-500 dark:text-slate-400 mb-1">
+                      <label className="block text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">
                         Tamaño de Letra de la Ficha Técnica:
                       </label>
                       <div className="grid grid-cols-4 gap-2">
@@ -1783,9 +1790,9 @@ export default function SCEntonacion({
                             key={pt}
                             type="button"
                             onClick={() => updateActivePrintSettings({ fontSizePt: pt })}
-                            className={`py-1.5 px-2 rounded-xl text-xs font-black uppercase border cursor-pointer ${
+                            className={`py-1.5 px-2 rounded-lg text-xs font-semibold tabular-nums uppercase border cursor-pointer ${
                               Number(activeCfg.fontSizePt) === pt
-                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                ? 'bg-[#1E293B] text-white border-[#1E293B]'
                                 : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                             }`}
                           >
@@ -1799,15 +1806,15 @@ export default function SCEntonacion({
               </div>
 
               {/* Columna Derecha: Resumen Visual de Hoja e Instrucción de Selección de Impresora */}
-              <div className="md:col-span-5 flex flex-col justify-between bg-slate-100 dark:bg-slate-800/90 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-4">
-                <div className="text-center space-y-2">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 block">
+              <div className="md:col-span-5 flex flex-col justify-between bg-slate-50 dark:bg-slate-800/80 rounded-xl p-4 border border-slate-200 dark:border-slate-700 space-y-4">
+                <div className="text-center space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400 block">
                     Proporción de Salida Configurada
                   </span>
-                  <div className="text-base font-black text-slate-900 dark:text-white">
+                  <div className="text-base font-bold tabular-nums text-slate-900 dark:text-white">
                     {resolved.pageWidthMm} mm × {resolved.pageHeightMm} mm
                   </div>
-                  <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                  <div className="text-xs font-semibold tabular-nums text-[#2E435B] dark:text-[#D4AF37]">
                     {resolved.orientation === 'landscape' ? '▭ Horizontal' : '▯ Vertical'} • Escala{' '}
                     {resolved.scalePct}% • Margen {resolved.marginMm} mm
                   </div>
@@ -1901,11 +1908,11 @@ export default function SCEntonacion({
           </div>
 
           {/* Pie del Configurador */}
-          <div className="p-4 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-900/80 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
             <button
               type="button"
               onClick={() => setPrintConfigModal((prev) => ({ ...prev, isOpen: false }))}
-              className="px-5 py-2.5 rounded-xl text-xs font-black uppercase text-slate-700 dark:text-slate-200 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 transition-colors cursor-pointer"
+              className="px-4 py-2.5 rounded-lg text-xs font-semibold uppercase text-slate-700 dark:text-slate-200 bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition-colors cursor-pointer"
             >
               Cancelar
             </button>
@@ -1913,9 +1920,9 @@ export default function SCEntonacion({
             <button
               type="button"
               onClick={handleConfirmAndPrint}
-              className="px-6 py-3 rounded-xl text-xs sm:text-sm font-black uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg flex items-center gap-2 transition-all cursor-pointer"
+              className="px-5 py-2.5 rounded-lg text-xs sm:text-sm font-bold uppercase tracking-wider tabular-nums bg-[#1E293B] hover:bg-[#0F172A] text-white dark:bg-[#F8FAFC] dark:text-[#0F172A] dark:hover:bg-slate-200 shadow-xs flex items-center gap-2 transition-all cursor-pointer"
             >
-              <Printer size={18} />
+              <Printer size={17} />
               <span>
                 Escoger Impresora e Imprimir ({resolved.pageWidthMm}×{resolved.pageHeightMm} mm)
               </span>
@@ -1925,6 +1932,9 @@ export default function SCEntonacion({
       </div>
     );
   };
+
+  // Suspender árbol visual mientras el módulo padre está minimizado (conserva formularios y estados en memoria)
+  if (isMinimized) return null;
 
   // ============================================================================
   // VISTA A: FORMULACIÓN Y PESAJE EN LABORATORIO (CON MODO ENSAYOS)
@@ -2385,24 +2395,26 @@ export default function SCEntonacion({
     );
 
     return (
-      <div className="fixed inset-0 z-[240] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150">
-        <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-5xl max-h-[92vh] overflow-hidden shadow-2xl border-2 border-slate-200 dark:border-slate-700 flex flex-col">
+      <div className="fixed inset-0 z-[240] bg-slate-900/75 flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150">
+        <div className="bg-white dark:bg-[#111827] rounded-2xl w-full max-w-5xl max-h-[92vh] overflow-hidden shadow-xl border border-slate-200 dark:border-slate-800 flex flex-col">
           {/* Cabecera del Visor de Ficha Técnica */}
-          <div className="px-5 py-4 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 shrink-0 border-b border-slate-800">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-indigo-600 rounded-2xl text-white">
-                <FileText size={22} />
-              </div>
-              <div>
+          <div className="px-5 py-4 bg-[#1E293B] text-white flex flex-wrap items-center justify-between gap-3 shrink-0 border-b border-[#D4AF37]/30">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <img
+                src="/cdi-logo.png"
+                alt="CDI Exhibiciones"
+                className="h-9 w-auto object-contain drop-shadow-sm shrink-0"
+              />
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-indigo-300">
+                  <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-300">
                     FICHA TÉCNICA OFICIAL DE COLOR (ETP)
                   </span>
-                  <span className="px-2.5 py-0.5 rounded-md bg-amber-400 text-slate-950 font-mono text-xs font-black tracking-wider">
+                  <span className="px-2.5 py-0.5 rounded-md bg-[#2E435B] text-[#D4AF37] border border-[#D4AF37]/30 font-mono tabular-nums text-xs font-bold tracking-wider">
                     ID: {fichaConsolidada.id_ficha_tecnica}
                   </span>
                 </div>
-                <h3 className="font-black text-base sm:text-xl uppercase tracking-tight mt-0.5">
+                <h3 className="font-bold text-base sm:text-xl text-white uppercase tracking-tight tabular-nums mt-0.5 truncate">
                   {fichaConsolidada.sistema_color}: {fichaConsolidada.codigo_color}
                   {fichaConsolidada.nombre_color &&
                   fichaConsolidada.nombre_color !== fichaConsolidada.codigo_color
@@ -2416,82 +2428,82 @@ export default function SCEntonacion({
               <button
                 type="button"
                 onClick={() => openPrintConfigurator('label', fichaConsolidada)}
-                className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded-lg text-xs font-semibold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <Printer size={14} /> Etiqueta 100×80
               </button>
               <button
                 type="button"
                 onClick={() => openPrintConfigurator('sheet', fichaConsolidada)}
-                className="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-2 bg-[#2E435B] hover:bg-[#0F172A] text-white border border-[#D4AF37]/40 rounded-lg text-xs font-semibold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <Printer size={14} /> Imprimir Ficha Técnica
               </button>
               <button
                 type="button"
                 onClick={() => setShowViewSheetModal(false)}
-                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer transition-colors"
                 title="Cerrar Ficha Técnica"
               >
-                <X size={20} />
+                <X size={18} />
               </button>
             </div>
           </div>
 
           {/* Cuerpo desplazable de la Ficha Técnica */}
-          <div className="p-5 sm:p-6 overflow-y-auto space-y-6 flex-1 bg-slate-50 dark:bg-slate-950">
+          <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1 bg-[#F4F5F7] dark:bg-[#0B1120]">
             {/* Bloque Superior: Muestra + Ensayo Espectrofotometría + QR Oficial */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 bg-white dark:bg-[#111827] p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
               {/* Identificación y Especificaciones */}
               <div className="lg:col-span-5 space-y-3">
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3.5">
                   <div
-                    className="w-16 h-16 rounded-2xl border-4 border-white shadow-md ring-1 ring-slate-200 shrink-0"
+                    className="w-16 h-16 rounded-xl border-2 border-white shadow-sm ring-1 ring-slate-200 shrink-0"
                     style={{ backgroundColor: colorEncontrado?.color_hexadecimal || '#ccc' }}
                   />
                   <div>
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-amber-300 font-mono text-xs font-black">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[#1E293B] dark:text-[#D4AF37] border border-slate-300 dark:border-slate-700 font-mono tabular-nums text-xs font-bold">
                       ID FICHA: {fichaConsolidada.id_ficha_tecnica}
                     </div>
-                    <div className="text-xs font-black text-slate-500 uppercase mt-1">
-                      Cliente: <span className="text-slate-900 dark:text-white">{fichaConsolidada.cliente}</span>
+                    <div className="text-xs font-semibold text-slate-500 uppercase mt-1">
+                      Cliente: <span className="font-bold text-slate-900 dark:text-white">{fichaConsolidada.cliente}</span>
                     </div>
-                    <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                    <div className="text-xs font-semibold text-[#065F46] dark:text-emerald-400">
                       Validado por: {fichaConsolidada.aprobado_por} ({fichaConsolidada.fecha_aprobacion})
                     </div>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                    <span className="text-[10px] font-black uppercase text-slate-400 block">
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
                       Sistema Pintura
                     </span>
                     <strong className="text-slate-900 dark:text-white">
                       {fichaConsolidada.sistema_pintura}
                     </strong>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                    <span className="text-[10px] font-black uppercase text-slate-400 block">
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
                       Sustrato Muestra
                     </span>
                     <strong className="text-slate-900 dark:text-white">
                       {fichaConsolidada.sustrato_base}
                     </strong>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800">
-                    <span className="text-[10px] font-black uppercase text-amber-800 dark:text-amber-300 block">
+                  <div className="p-2.5 rounded-xl bg-[#FFFBEB] dark:bg-amber-950/30 border border-[#FDE68A] dark:border-amber-800/60">
+                    <span className="text-[10px] font-bold uppercase text-[#92400E] dark:text-amber-300 block">
                       Acabado Producción
                     </span>
-                    <strong className="text-amber-950 dark:text-amber-200">
+                    <strong className="text-[#92400E] dark:text-amber-200 tabular-nums">
                       {fichaConsolidada.acabado_produccion} ({fichaConsolidada.brillo}%)
                     </strong>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800">
-                    <span className="text-[10px] font-black uppercase text-emerald-800 dark:text-emerald-300 block">
+                  <div className="p-2.5 rounded-xl bg-[#ECFDF5] dark:bg-emerald-950/30 border border-[#A7F3D0] dark:border-emerald-800/60">
+                    <span className="text-[10px] font-bold uppercase text-[#065F46] dark:text-emerald-300 block">
                       Resultado Espectro (ΔE)
                     </span>
-                    <strong className="text-emerald-950 dark:text-emerald-200">
+                    <strong className="text-[#065F46] dark:text-emerald-200 tabular-nums">
                       {fichaConsolidada.tolerancia_delta_e}
                     </strong>
                   </div>
@@ -2499,12 +2511,12 @@ export default function SCEntonacion({
               </div>
 
               {/* Evidencia Fotográfica del Ensayo de Espectrofotometría */}
-              <div className="lg:col-span-4 flex flex-col justify-between p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+              <div className="lg:col-span-4 flex flex-col justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                    <Camera size={14} className="text-indigo-600" /> Foto Ensayo Espectrofotometría
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <Camera size={14} className="text-[#2E435B] dark:text-[#D4AF37]" /> Foto Ensayo Espectrofotometría
                   </span>
-                  <span className="text-[10px] font-black px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                  <span className="text-[10px] font-bold tabular-nums px-2 py-0.5 rounded-full bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]">
                     {fichaConsolidada.tolerancia_delta_e}
                   </span>
                 </div>
@@ -2513,7 +2525,7 @@ export default function SCEntonacion({
                   <div className="space-y-2">
                     <div
                       onClick={() => setShowSpectroLightbox(true)}
-                      className="relative group cursor-pointer rounded-xl overflow-hidden border-2 border-indigo-200 dark:border-indigo-800 bg-black h-40 flex items-center justify-center"
+                      className="relative group cursor-pointer rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-black h-40 flex items-center justify-center"
                       title="Haz clic para ver la foto del ensayo en tamaño completo"
                     >
                       <img
@@ -2522,7 +2534,7 @@ export default function SCEntonacion({
                         className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-200"
                       />
                       <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <span className="px-3 py-1.5 rounded-lg bg-white text-slate-900 font-black text-xs flex items-center gap-1.5 shadow">
+                        <span className="px-3 py-1.5 rounded-lg bg-white text-slate-900 font-bold text-xs flex items-center gap-1.5 shadow">
                           <Maximize2 size={14} /> Ampliar Foto
                         </span>
                       </div>
@@ -2531,11 +2543,11 @@ export default function SCEntonacion({
                       <button
                         type="button"
                         onClick={() => setShowSpectroLightbox(true)}
-                        className="text-[11px] font-black text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                        className="text-[11px] font-semibold text-[#2E435B] dark:text-[#D4AF37] hover:underline cursor-pointer"
                       >
                         🔍 Ver pantalla completa
                       </button>
-                      <label className="text-[11px] font-black text-slate-600 dark:text-slate-300 hover:text-indigo-600 cursor-pointer">
+                      <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-[#1E293B] cursor-pointer">
                         {isUploadingSpectroPhoto ? 'Guardando...' : '📷 Cambiar foto'}
                         <input
                           type="file"
@@ -2547,14 +2559,14 @@ export default function SCEntonacion({
                     </div>
                   </div>
                 ) : (
-                  <label className="flex flex-col items-center justify-center h-40 border-2 border-dashed border-indigo-300 dark:border-indigo-700 rounded-xl bg-white dark:bg-slate-900 hover:bg-indigo-50/40 transition-colors cursor-pointer p-4 text-center">
-                    <Camera size={28} className="text-indigo-500 mb-1.5" />
-                    <span className="text-xs font-black text-slate-700 dark:text-slate-200">
+                  <label className="flex flex-col items-center justify-center h-40 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 transition-colors cursor-pointer p-4 text-center">
+                    <Camera size={26} className="text-slate-400 mb-1.5" />
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
                       {isUploadingSpectroPhoto
                         ? 'Subiendo foto del espectrofotómetro...'
                         : 'Sin foto inicial registrada'}
                     </span>
-                    <span className="text-[11px] font-bold text-indigo-600 mt-1">
+                    <span className="text-[11px] font-medium text-[#2E435B] dark:text-slate-400 mt-1">
                       Haz clic aquí para adjuntar la foto del resultado del ensayo (ΔE)
                     </span>
                     <input
@@ -2568,55 +2580,55 @@ export default function SCEntonacion({
               </div>
 
               {/* Código QR Oficial */}
-              <div className="lg:col-span-3 flex flex-col items-center justify-center p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-center">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">
+              <div className="lg:col-span-3 flex flex-col items-center justify-center p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-center">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                   Código QR Oficial
                 </span>
                 <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-2xs">
                   <ColorQRCodeSVG value={qrPayloadActual} size={112} />
                 </div>
-                <span className="text-[10px] font-mono font-black text-slate-600 dark:text-slate-300 mt-1.5">
+                <span className="text-[10px] font-mono tabular-nums font-bold text-slate-600 dark:text-slate-300 mt-1.5">
                   {fichaConsolidada.id_ficha_tecnica}
                 </span>
               </div>
             </div>
 
             {/* 1. Tabla de Formulación Gravimétrica */}
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
-              <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
-                <span className="text-xs font-black uppercase tracking-wider">
+            <div className="bg-white dark:bg-[#111827] rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
+              <div className="px-4 py-3 bg-[#1E293B] text-white border-b border-[#D4AF37]/30 flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider tabular-nums">
                   1. Formulación de Pastas / Bases PPG (Muestra: {totalGramosMuestra.toFixed(1)} g)
                 </span>
-                <span className="text-xs font-bold text-emerald-400">
+                <span className="text-xs font-semibold tabular-nums text-[#D4AF37]">
                   {fichaConsolidada.formulacion_pastas.length} componentes
                 </span>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
-                      <th className="p-3 font-black uppercase text-slate-500">Código</th>
-                      <th className="p-3 font-black uppercase text-slate-500">Pasta / Base PPG</th>
-                      <th className="p-3 font-black uppercase text-slate-500 text-right">Gramos</th>
-                      <th className="p-3 font-black uppercase text-slate-500 text-right">% Fórmula</th>
+                    <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700">
+                      <th className="p-3 font-bold uppercase text-slate-500">Código</th>
+                      <th className="p-3 font-bold uppercase text-slate-500">Pasta / Base PPG</th>
+                      <th className="p-3 font-bold uppercase text-slate-500 text-right">Gramos</th>
+                      <th className="p-3 font-bold uppercase text-slate-500 text-right">% Fórmula</th>
                     </tr>
                   </thead>
                   <tbody>
                     {fichaConsolidada.formulacion_pastas.map((it, idx) => (
                       <tr
                         key={idx}
-                        className="border-b border-slate-100 dark:border-slate-800"
+                        className="border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                       >
-                        <td className="p-3 font-mono font-black text-indigo-600 dark:text-indigo-400">
+                        <td className="p-3 font-mono tabular-nums font-bold text-[#2E435B] dark:text-[#D4AF37]">
                           {it.codigo}
                         </td>
-                        <td className="p-3 font-bold text-slate-800 dark:text-white">
+                        <td className="p-3 font-semibold text-slate-800 dark:text-white">
                           {it.nombre}
                         </td>
-                        <td className="p-3 font-black text-right text-emerald-700 dark:text-emerald-400">
+                        <td className="p-3 font-bold tabular-nums text-right text-[#1E293B] dark:text-slate-100">
                           {it.gramos} g
                         </td>
-                        <td className="p-3 font-black text-right text-slate-900 dark:text-white">
+                        <td className="p-3 font-bold tabular-nums text-right text-slate-700 dark:text-slate-200">
                           {it.porcentaje}%
                         </td>
                       </tr>
@@ -2628,92 +2640,92 @@ export default function SCEntonacion({
 
             {/* 2. Parámetros de Mezcla y Cabina + 3. Procedimiento de Aplicación */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
-                <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white border-b border-slate-200 dark:border-slate-800 pb-2">
+              <div className="bg-white dark:bg-[#111827] p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3 shadow-xs">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-white border-b border-slate-200 dark:border-slate-800 pb-2">
                   2. Parámetros de Mezcla y Cabina de Aplicación
                 </h4>
                 <div className="grid grid-cols-2 gap-2.5 text-xs">
-                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                    <span className="text-[10px] font-black uppercase text-slate-400 block">
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
                       Catalizador
                     </span>
-                    <strong className="text-slate-800 dark:text-white">
+                    <strong className="text-slate-800 dark:text-white tabular-nums">
                       {fichaConsolidada.catalizador}
                     </strong>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                    <span className="text-[10px] font-black uppercase text-slate-400 block">
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
                       Disolvente / Dilución
                     </span>
-                    <strong className="text-slate-800 dark:text-white">
+                    <strong className="text-slate-800 dark:text-white tabular-nums">
                       {fichaConsolidada.disolvente}
                     </strong>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                    <span className="text-[10px] font-black uppercase text-slate-400 block">
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
                       Viscosidad (Copa Ford #4)
                     </span>
-                    <strong className="text-slate-800 dark:text-white">
+                    <strong className="text-slate-800 dark:text-white tabular-nums">
                       {fichaConsolidada.viscosidad}
                     </strong>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                    <span className="text-[10px] font-black uppercase text-slate-400 block">
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
                       Presión de Aire
                     </span>
-                    <strong className="text-slate-800 dark:text-white">
+                    <strong className="text-slate-800 dark:text-white tabular-nums">
                       {fichaConsolidada.presion}
                     </strong>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                    <span className="text-[10px] font-black uppercase text-slate-400 block">
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
                       Boquilla / Pico
                     </span>
-                    <strong className="text-slate-800 dark:text-white">
+                    <strong className="text-slate-800 dark:text-white tabular-nums">
                       {fichaConsolidada.boquilla}
                     </strong>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                    <span className="text-[10px] font-black uppercase text-slate-400 block">
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
                       Número de Manos
                     </span>
-                    <strong className="text-slate-800 dark:text-white">
+                    <strong className="text-slate-800 dark:text-white tabular-nums">
                       {fichaConsolidada.manos}
                     </strong>
                   </div>
                 </div>
               </div>
 
-              <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2.5">
-                <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white border-b border-slate-200 dark:border-slate-800 pb-2">
+              <div className="bg-white dark:bg-[#111827] p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5 shadow-xs">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-white border-b border-slate-200 dark:border-slate-800 pb-2">
                   3. Procedimiento Operativo de Aplicación en Planta
                 </h4>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs">
-                  <strong className="text-indigo-600 dark:text-indigo-400 block">
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 text-xs">
+                  <strong className="text-[#2E435B] dark:text-[#D4AF37] block">
                     Paso 1 — Preparación del Sustrato ({fichaConsolidada.sustrato_base}):
                   </strong>
                   <span className="text-slate-700 dark:text-slate-200">
                     {fichaConsolidada.preparacion}
                   </span>
                 </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs">
-                  <strong className="text-indigo-600 dark:text-indigo-400 block">
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 text-xs">
+                  <strong className="text-[#2E435B] dark:text-[#D4AF37] block">
                     Paso 2 — Aplicación de Base / Fondo:
                   </strong>
                   <span className="text-slate-700 dark:text-slate-200">
                     {fichaConsolidada.fondo}
                   </span>
                 </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs">
-                  <strong className="text-indigo-600 dark:text-indigo-400 block">
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 text-xs">
+                  <strong className="text-[#2E435B] dark:text-[#D4AF37] block">
                     Paso 3 — Aplicación de Color ({fichaConsolidada.sistema_pintura}):
                   </strong>
                   <span className="text-slate-700 dark:text-slate-200">
                     {fichaConsolidada.color}
                   </span>
                 </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs">
-                  <strong className="text-indigo-600 dark:text-indigo-400 block">
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 text-xs">
+                  <strong className="text-[#2E435B] dark:text-[#D4AF37] block">
                     Paso 4 — Acabado Final ({fichaConsolidada.acabado_produccion} -{' '}
                     {fichaConsolidada.brillo}%):
                   </strong>
@@ -2734,18 +2746,18 @@ export default function SCEntonacion({
     return (
       <div
         onClick={() => setShowSpectroLightbox(false)}
-        className="fixed inset-0 z-[280] bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-4 cursor-zoom-out"
+        className="fixed inset-0 z-[280] bg-slate-900/90 flex flex-col items-center justify-center p-4 cursor-zoom-out"
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="max-w-4xl w-full bg-slate-900 rounded-3xl overflow-hidden border border-slate-700 shadow-2xl"
+          className="max-w-4xl w-full bg-[#111827] rounded-2xl overflow-hidden border border-slate-700 shadow-2xl"
         >
-          <div className="px-5 py-3.5 bg-slate-950 text-white flex items-center justify-between border-b border-slate-800">
+          <div className="px-5 py-3.5 bg-[#1E293B] text-white flex items-center justify-between border-b border-[#D4AF37]/30">
             <div>
-              <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400 block">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-[#D4AF37] block tabular-nums">
                 EVIDENCIA COLORIMÉTRICA • ID FICHA: {fichaConsolidada.id_ficha_tecnica}
               </span>
-              <h4 className="font-black text-sm sm:text-base uppercase">
+              <h4 className="font-bold text-sm sm:text-base text-white uppercase tabular-nums">
                 {fichaConsolidada.sistema_color} {fichaConsolidada.codigo_color} — Resultado:{' '}
                 {fichaConsolidada.tolerancia_delta_e}
               </h4>
@@ -2753,9 +2765,9 @@ export default function SCEntonacion({
             <button
               type="button"
               onClick={() => setShowSpectroLightbox(false)}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
+              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
             >
-              <X size={20} />
+              <X size={18} />
             </button>
           </div>
           <div className="p-4 bg-black flex items-center justify-center max-h-[78vh] overflow-auto">
@@ -3204,7 +3216,7 @@ export default function SCEntonacion({
 
         {/* Modal de Edición de Ficha Técnica Completa (EtpCopilotForm) */}
         {showEtpModal && (
-          <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[150] flex items-center justify-center p-2 md:p-4">
+          <div className="fixed inset-0 bg-slate-900/75 z-[150] flex items-center justify-center p-2 md:p-4">
             <div className="w-full max-w-6xl max-h-[92vh] overflow-hidden flex flex-col bg-white dark:bg-[#111827] rounded-2xl relative shadow-xl border border-slate-200 dark:border-slate-800">
               <div className="px-5 py-3.5 bg-[#1E293B] border-b border-[#D4AF37]/30 flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-3">
@@ -3550,7 +3562,7 @@ export default function SCEntonacion({
 
       {/* MODAL CATÁLOGO CON FILTROS DE LIMPIEZA Y BOTÓN DE BORRADO PROTEGIDO */}
       {showCatalogModal && (
-        <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[100] flex items-center justify-end p-0 sm:p-2">
+        <div className="fixed inset-0 bg-slate-900/75 z-[100] flex items-center justify-end p-0 sm:p-2">
           <div className="bg-white dark:bg-[#111827] w-full h-full sm:h-[95vh] sm:w-[580px] sm:rounded-2xl overflow-hidden flex flex-col shadow-xl border border-slate-200 dark:border-slate-800 animate-in slide-in-from-right duration-300">
             <div className="p-5 bg-[#1E293B] text-white border-b border-[#D4AF37]/30 space-y-3 shrink-0">
               <div className="flex justify-between items-center">
@@ -3620,7 +3632,7 @@ export default function SCEntonacion({
               ) : (
                 <div className="space-y-6">
                   {Object.entries(
-                    filteredCatalogColors.reduce((acc, curr) => {
+                    filteredCatalogColors.slice(0, visibleCatalogLimit).reduce((acc, curr) => {
                       if (!acc[curr.sistema_color]) acc[curr.sistema_color] = [];
                       acc[curr.sistema_color].push(curr);
                       return acc;
@@ -3696,6 +3708,15 @@ export default function SCEntonacion({
                       </div>
                     </div>
                   ))}
+                  {filteredCatalogColors.length > visibleCatalogLimit && (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCatalogLimit((prev) => prev + 30)}
+                      className="w-full py-2.5 px-4 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-xs font-bold uppercase text-slate-700 dark:text-slate-200 cursor-pointer transition-colors"
+                    >
+                      Cargar más colores ({filteredCatalogColors.length - visibleCatalogLimit} restantes)
+                    </button>
+                  )}
                 </div>
               )}
             </div>

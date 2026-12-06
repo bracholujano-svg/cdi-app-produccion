@@ -2,18 +2,39 @@ import React from 'react';
 import OrderCard from '../orders/OrderCard';
 import { Package } from 'lucide-react';
 
-export default function OrderGrid({ 
+function OrderGrid({ 
     gridColsClass, 
     paginatedGroups, 
     groupedArray, 
     totalPages, 
     currentPage, 
-    setCurrentPage 
+    setCurrentPage,
+    ordersByPedidoMap,
+    viewFilter,
+    areaFilter,
+    inventoryReservations,
+    onOpenGroup,
+    onOpenMaterialsAlert
 }) {
     return (
         <main className="w-full px-4 md:px-8 p-4 md:p-6 min-h-screen flex flex-col">
             <div className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 ${gridColsClass} gap-4 md:gap-5 flex-1 content-start`}>
-                {paginatedGroups.map(group => <OrderCard key={group.pedidoNum} group={group} />)}
+                {paginatedGroups.map(group => {
+                    const pKey = String(group.pedidoNum || 'S/N').trim();
+                    const allOrderProducts = ordersByPedidoMap?.get(pKey) || group.products || [];
+                    return (
+                        <OrderCard
+                            key={group.pedidoNum}
+                            group={group}
+                            allOrderProducts={allOrderProducts}
+                            viewFilter={viewFilter}
+                            areaFilter={areaFilter}
+                            inventoryReservations={inventoryReservations}
+                            onOpenGroup={onOpenGroup}
+                            onOpenMaterialsAlert={onOpenMaterialsAlert}
+                        />
+                    );
+                })}
                 {groupedArray.length === 0 && (
                     <div className="col-span-full text-center py-20 theme-text-muted">
                         <Package size={48} className="mx-auto mb-4 opacity-20" />
@@ -46,3 +67,5 @@ export default function OrderGrid({
         </main>
     );
 }
+
+export default React.memo(OrderGrid);

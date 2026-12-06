@@ -1,31 +1,64 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Search, LayoutList } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import { useAppStore } from '../../store/useAppStore';
 import { AREAS } from '../../utils/constants';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
-export default function FilterControls({ uniqueClients }) {
+function FilterControls({ uniqueClients }) {
     const { 
         areaFilter, setAreaFilter, 
         gridColumns, setGridColumns 
     } = useAppContext();
     
-    const { 
-        searchTerm, setSearchTerm, 
-        clientFilter, setClientFilter,
-        sortBy, setSortBy
-    } = useAppStore();
+    const searchTerm = useAppStore(state => state.searchTerm);
+    const setSearchTerm = useAppStore(state => state.setSearchTerm);
+    const clientFilter = useAppStore(state => state.clientFilter);
+    const setClientFilter = useAppStore(state => state.setClientFilter);
+    const sortBy = useAppStore(state => state.sortBy);
+    const setSortBy = useAppStore(state => state.setSortBy);
+
+    // Estado local inmediato para evitar bloqueo al escribir cada letra
+    const [localSearch, setLocalSearch] = useState(searchTerm);
+    const [localClient, setLocalClient] = useState(clientFilter === 'Todos' ? '' : clientFilter);
+
+    const debouncedSearch = useDebouncedValue(localSearch, 250);
+    const debouncedClient = useDebouncedValue(localClient, 250);
+
+    // Sincronizar cambios externos del store hacia el input local
+    useEffect(() => {
+        setLocalSearch((prev) => (prev === searchTerm ? prev : searchTerm));
+    }, [searchTerm]);
+
+    useEffect(() => {
+        const externalClient = clientFilter === 'Todos' ? '' : clientFilter;
+        setLocalClient((prev) => (prev === externalClient ? prev : externalClient));
+    }, [clientFilter]);
+
+    // Propagar valores estabilizados (con debounce) al store global
+    useEffect(() => {
+        if (debouncedSearch !== searchTerm) {
+            setSearchTerm(debouncedSearch);
+        }
+    }, [debouncedSearch, searchTerm, setSearchTerm]);
+
+    useEffect(() => {
+        const nextClient = debouncedClient.trim() ? debouncedClient.toUpperCase() : 'Todos';
+        if (nextClient !== clientFilter) {
+            setClientFilter(nextClient);
+        }
+    }, [debouncedClient, clientFilter, setClientFilter]);
 
     return (
-        <div className="bg-white/90 dark:bg-[#111827]/95 px-3 py-2 md:px-4 flex flex-col lg:flex-row gap-2 border-t border-[#E2E8F0] dark:border-[#1E293B]">
+        <div className="bg-white/95 dark:bg-[#111827] px-3 py-2 md:px-4 flex flex-col lg:flex-row gap-2 border-t border-[#E2E8F0] dark:border-[#1E293B]">
             <div className="relative flex-1 group">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                 <input
                     type="text"
                     placeholder="Buscar pedido, artículo o producto..."
-                    className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#F4F5F7] dark:bg-[#0B1120] font-medium text-sm md:text-base outline-none border border-[#E2E8F0] dark:border-[#1E293B] focus:bg-white dark:focus:bg-slate-900 focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/25 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 transition-all"
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#F4F5F7] dark:bg-[#0B1120] font-medium text-sm md:text-base outline-none border border-[#E2E8F0] dark:border-[#1E293B] focus:bg-white dark:focus:bg-slate-900 focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/25 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 transition-colors"
+                    value={localSearch}
+                    onChange={(e) => setLocalSearch(e.target.value)}
                 />
             </div>
             
@@ -35,9 +68,9 @@ export default function FilterControls({ uniqueClients }) {
                         list="client-options" 
                         type="text"
                         placeholder="Filtrar por cliente..."
-                        className="w-full bg-[#F4F5F7] dark:bg-[#0B1120] px-3 py-2 rounded-lg font-medium text-sm outline-none border border-[#E2E8F0] dark:border-[#1E293B] focus:bg-white dark:focus:bg-slate-900 focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/25 text-ellipsis overflow-hidden text-slate-900 dark:text-slate-100 placeholder:text-slate-400 transition-all" 
-                        value={clientFilter === 'Todos' ? '' : clientFilter} 
-                        onChange={(e) => setClientFilter(e.target.value.toUpperCase() || 'Todos')}
+                        className="w-full bg-[#F4F5F7] dark:bg-[#0B1120] px-3 py-2 rounded-lg font-medium text-sm outline-none border border-[#E2E8F0] dark:border-[#1E293B] focus:bg-white dark:focus:bg-slate-900 focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/25 text-ellipsis overflow-hidden text-slate-900 dark:text-slate-100 placeholder:text-slate-400 transition-colors" 
+                        value={localClient} 
+                        onChange={(e) => setLocalClient(e.target.value.toUpperCase())}
                         onFocus={(e) => e.target.select()}
                     />
                     <datalist id="client-options">
@@ -45,7 +78,7 @@ export default function FilterControls({ uniqueClients }) {
                     </datalist>
                 </div>
                 <select
-                    className="flex-1 lg:w-48 bg-[#F4F5F7] dark:bg-[#0B1120] px-3 py-2 rounded-lg font-medium text-sm outline-none border border-[#E2E8F0] dark:border-[#1E293B] focus:bg-white dark:focus:bg-slate-900 focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/25 cursor-pointer text-ellipsis overflow-hidden text-slate-800 dark:text-slate-100 transition-all"
+                    className="flex-1 lg:w-48 bg-[#F4F5F7] dark:bg-[#0B1120] px-3 py-2 rounded-lg font-medium text-sm outline-none border border-[#E2E8F0] dark:border-[#1E293B] focus:bg-white dark:focus:bg-slate-900 focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/25 cursor-pointer text-ellipsis overflow-hidden text-slate-800 dark:text-slate-100 transition-colors"
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value)}
                 >
@@ -59,7 +92,7 @@ export default function FilterControls({ uniqueClients }) {
             
             <div className="flex gap-2 justify-between">
                 <select
-                    className="flex-1 md:w-52 bg-[#F4F5F7] dark:bg-[#0B1120] px-3 py-2 rounded-lg font-semibold text-sm outline-none border border-[#E2E8F0] dark:border-[#1E293B] focus:bg-white dark:focus:bg-slate-900 focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/25 cursor-pointer text-slate-800 dark:text-slate-100 transition-all"
+                    className="flex-1 md:w-52 bg-[#F4F5F7] dark:bg-[#0B1120] px-3 py-2 rounded-lg font-semibold text-sm outline-none border border-[#E2E8F0] dark:border-[#1E293B] focus:bg-white dark:focus:bg-slate-900 focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/25 cursor-pointer text-slate-800 dark:text-slate-100 transition-colors"
                     value={areaFilter}
                     onChange={(e) => setAreaFilter(e.target.value)}
                 >
@@ -88,3 +121,5 @@ export default function FilterControls({ uniqueClients }) {
         </div>
     );
 }
+
+export default React.memo(FilterControls);

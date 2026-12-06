@@ -12,7 +12,7 @@ export default function ReportConfigModal({
     setShowReportConfigModal
 }) {
     return (
-        <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[120] flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-slate-900/75 z-[120] flex items-center justify-center p-4">
           <div className="bg-white dark:bg-[#111827] w-full max-w-sm rounded-2xl overflow-hidden shadow-xl border border-slate-200 dark:border-slate-800">
             <div className="px-5 py-4 bg-[#1E293B] text-white flex justify-between items-center border-b border-[#D4AF37]/30"><div className="flex items-center gap-3"><CDILogo heightClass="h-10 w-auto" className="shrink-0" /><h2 className="font-bold uppercase text-base text-white">Reporte de Turno</h2></div><button type="button" onClick={() => setShowReportConfigModal(false)} className="p-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-200">✕</button></div>
             <div className="p-6 space-y-4">

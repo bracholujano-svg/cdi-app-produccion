@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Activity, Clock, Search, TrendingDown, TrendingUp, X, Filter, 
   BarChart3, AlertTriangle, Package, CheckCircle2, Layers, Cpu, 
@@ -8,6 +8,7 @@ import {
 import { useAppContext } from '../../context/AppContext';
 import { AREAS_PLANTA } from '../../utils/constants';
 import CDILogo from '../ui/CDILogo';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 // Helper local 
 const msToTimeStrLocal = (ms) => {
@@ -124,9 +125,15 @@ const BenchmarkingView = React.memo(({ comparativeBenchmark }) => (
 export default function DossierDashboard() {
   const { orders, setOrders, setShowDossierModal, syncOrderToSupabase, supervisorProfile } = useAppContext();
   const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearchTerm = useDebouncedValue(searchTerm, 250);
+  const [visiblePedidosLimit, setVisiblePedidosLimit] = useState(30);
   const [selectedPedidoNum, setSelectedPedidoNum] = useState(null);
   const [selectedProductId, setSelectedProductId] = useState('ALL'); // 'ALL' or specific product id
   const [activeTab, setActiveTab] = useState('tiempos'); // 'tiempos' | 'comparativa' | 'insumos' | 'historial'
+
+  useEffect(() => {
+    setVisiblePedidosLimit(30);
+  }, [debouncedSearchTerm]);
 
   // Form local para agregar insumos
   const [nuevoInsumoNombre, setNuevoInsumoNombre] = useState('');
@@ -151,16 +158,16 @@ export default function DossierDashboard() {
     return Object.values(grouped).sort((a,b) => String(b.pedidoNum).localeCompare(String(a.pedidoNum), undefined, {numeric:true}));
   }, [orders]);
 
-  // Filtrar pedidos según término de búsqueda
+  // Filtrar pedidos según término de búsqueda con debounce
   const filteredPedidos = useMemo(() => {
-    if (!searchTerm) return groupedOrders;
-    const st = searchTerm.toLowerCase().trim();
+    if (!debouncedSearchTerm) return groupedOrders;
+    const st = debouncedSearchTerm.toLowerCase().trim();
     return groupedOrders.filter(g => 
       g.pedidoNum.toLowerCase().includes(st) || 
       (g.cliente || "").toLowerCase().includes(st) ||
       g.products.some(p => (p.codArticulo || "").toLowerCase().includes(st) || (p.nombre || "").toLowerCase().includes(st))
     );
-  }, [groupedOrders, searchTerm]);
+  }, [groupedOrders, debouncedSearchTerm]);
 
   // Pedido seleccionado activo
   const selectedGroup = useMemo(() => {
@@ -249,6 +256,28 @@ export default function DossierDashboard() {
     return { globalWorkingMs, aggregatedAreaDurations };
   }, [selectedGroup]);
 
+  // Pre-indexación de instancias por código/nombre para acelerar Benchmarking O(N)
+  const productIndex = useMemo(() => {
+    const byCode = new Map();
+    const byName = new Map();
+    (orders || []).forEach(o => {
+      if (!o) return;
+      const code = (o.codArticulo || "").trim().toLowerCase();
+      const name = (o.nombre || "").trim().toLowerCase();
+      if (code) {
+        const arr = byCode.get(code);
+        if (arr) arr.push(o);
+        else byCode.set(code, [o]);
+      }
+      if (name) {
+        const arr = byName.get(name);
+        if (arr) arr.push(o);
+        else byName.set(name, [o]);
+      }
+    });
+    return { byCode, byName };
+  }, [orders]);
+
   // BENCHMARKING INTER-PEDIDOS: Buscar otros pedidos con los mismos productos para comparar
   const comparativeBenchmark = useMemo(() => {
     if (!selectedGroup || targetProducts.length === 0) return [];
@@ -257,12 +286,17 @@ export default function DossierDashboard() {
       const targetCode = (currentProduct.codArticulo || "").trim().toLowerCase();
       const targetName = (currentProduct.nombre || "").trim().toLowerCase();
 
-      // Buscar instancias de este mismo producto en OTROS pedidos
-      const sameProductInstances = (orders || []).filter(o => {
-        if (!o || o.pedidoNum === currentProduct.pedidoNum) return false;
-        const codeMatch = targetCode && (o.codArticulo || "").trim().toLowerCase() === targetCode;
-        const nameMatch = targetName && (o.nombre || "").trim().toLowerCase() === targetName;
-        return codeMatch || nameMatch;
+      // Buscar instancias de este mismo producto en OTROS pedidos usando el índice
+      const seenIds = new Set();
+      const sameProductInstances = [];
+      const candidates = [
+        ...(targetCode ? (productIndex.byCode.get(targetCode) || []) : []),
+        ...(targetName ? (productIndex.byName.get(targetName) || []) : [])
+      ];
+      candidates.forEach(o => {
+        if (!o || o.pedidoNum === currentProduct.pedidoNum || seenIds.has(o.id)) return;
+        seenIds.add(o.id);
+        sameProductInstances.push(o);
       });
 
       const currentMetrics = calculateProductMetrics(currentProduct);
@@ -309,7 +343,7 @@ export default function DossierDashboard() {
         diffPercent
       };
     });
-  }, [selectedGroup, targetProducts, orders]);
+  }, [selectedGroup, targetProducts, productIndex]);
 
   // Manejar guardado de nuevo insumo/materia prima
   const handleAddInsumo = (productId) => {
@@ -390,13 +424,13 @@ export default function DossierDashboard() {
             </div>
 
             <div className="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-2">
-              {filteredPedidos.map(g => {
+              {filteredPedidos.slice(0, visiblePedidosLimit).map(g => {
                 const isSelected = selectedGroup?.pedidoNum === g.pedidoNum;
                 return (
                   <div 
                     key={g.pedidoNum}
                     onClick={() => { setSelectedPedidoNum(g.pedidoNum); setSelectedProductId('ALL'); }}
-                    className={`p-4 rounded-2xl border cursor-pointer transition-all ${isSelected ? 'bg-purple-500/10 border-purple-500 text-purple-700 dark:text-purple-400 shadow-md' : 'theme-bg-card theme-border hover:border-purple-500/50 hover:-translate-y-0.5'}`}
+                    className={`p-4 rounded-2xl border cursor-pointer transition-colors ${isSelected ? 'bg-purple-500/10 border-purple-500 text-purple-700 dark:text-purple-400 shadow-md' : 'theme-bg-card theme-border hover:border-purple-500/50'}`}
                   >
                     <div className="flex justify-between items-start mb-1.5">
                       <h3 className="font-black text-base md:text-lg uppercase">#{g.pedidoNum}</h3>
@@ -408,6 +442,16 @@ export default function DossierDashboard() {
                   </div>
                 );
               })}
+
+              {filteredPedidos.length > visiblePedidosLimit && (
+                <button
+                  type="button"
+                  onClick={() => setVisiblePedidosLimit(prev => prev + 30)}
+                  className="w-full py-2.5 px-4 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 text-purple-700 dark:text-purple-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                >
+                  Cargar más pedidos ({filteredPedidos.length - visiblePedidosLimit} restantes)
+                </button>
+              )}
 
               {filteredPedidos.length === 0 && (
                 <div className="p-8 text-center text-slate-500 font-bold text-sm">
@@ -421,7 +465,7 @@ export default function DossierDashboard() {
           <div className={`flex-1 flex flex-col bg-[var(--color-base)] overflow-hidden ${!selectedGroup ? 'hidden md:flex items-center justify-center p-8' : ''}`}>
             {!selectedGroup ? (
               <div className="text-center opacity-40 max-w-sm">
-                <BarChart3 size={64} className="mx-auto mb-4 text-purple-500 animate-pulse" />
+                <BarChart3 size={64} className="mx-auto mb-4 text-purple-500" />
                 <h3 className="text-lg font-black uppercase tracking-widest theme-text-main mb-2">Seleccione un Pedido</h3>
                 <p className="text-sm font-bold theme-text-muted">Elija un pedido de la lista izquierda para desplegar su gráfico comparativo, análisis de tiempos e insumos.</p>
               </div>

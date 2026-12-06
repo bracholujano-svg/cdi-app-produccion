@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { formatLocalDate, getDaysLeft } from '../../utils/helpers';
 import { Sun, Moon, X, Search, Filter, AlertTriangle, Clock, Calendar, CheckCircle, Package, BarChart2, Activity, Truck, ChevronUp, ChevronDown, History, UserCheck } from 'lucide-react';
 import { AREAS, AREAS_RECEPCION } from '../../utils/constants';
@@ -7,6 +7,22 @@ import OrderHistoryModal from '../orders/OrderHistoryModal';
 import { useAppContext } from '../../context/AppContext';
 import { useAppStore } from '../../store/useAppStore';
 import CDILogo from '../ui/CDILogo';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+
+const LEAD_TIME_ESTIMADO = 45; // Días
+const getAreaProgress = (area) => {
+    if (!area) return 0;
+    const a = area.toLowerCase();
+    if (a.includes('administrador') || a.includes('comercial')) return 0.05;
+    if (a.includes('programación') || a.includes('diseño')) return 0.15;
+    if (a.includes('corte') || a.includes('mecanizado')) return 0.35;
+    if (a.includes('soldadura') || a.includes('torno') || a.includes('ebanistería')) return 0.55;
+    if (a.includes('pintura')) return 0.75;
+    if (a.includes('ensamble') || a.includes('armado')) return 0.85;
+    if (a.includes('empaque')) return 0.95;
+    if (a.includes('despacho') || a.includes('entregado')) return 1.0;
+    return 0.1;
+};
 
 const AdvancedExecutiveDashboard = ({ 
     orders: rawOrders = [], 
@@ -26,127 +42,174 @@ const AdvancedExecutiveDashboard = ({
     }, [dashboardTab, setDashboardTab]);
 
     const [dashSearch, setDashSearch] = useState('');
+    const debouncedDashSearch = useDebouncedValue(dashSearch, 250);
     const [dashArea, setDashArea] = useState('TODAS');
     const [historyOrder, setHistoryOrder] = useState(null);
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
+    const [visibleTableRows, setVisibleTableRows] = useState(30);
     const chartsRef = useRef({});
+    const isHiddenDrawer = asDrawer && !isOpen;
 
-    // 1. Cálculos de Datos Reales
-    const orders = (rawOrders || []).filter(o => {
-        if (!o) return false;
-        if (o.master_id && ['Ensamble', 'Empaque', 'Despachos'].includes(o.areaActual)) {
-            return false;
+    useEffect(() => {
+        setVisibleTableRows(30);
+    }, [debouncedDashSearch, dashArea, startDate, endDate]);
+
+    // 1. Cálculos de Datos Reales memorizados (O(N) con Map de alertas)
+    const {
+        orders,
+        totalOrders,
+        despachadosCount,
+        atrasadosCount,
+        activosCount,
+        eficiencia,
+        urgentesCount,
+        areaLabels,
+        areaData,
+        cycleTimesData
+    } = useMemo(() => {
+        if (isHiddenDrawer) {
+            return {
+                orders: [],
+                totalOrders: 0,
+                despachadosCount: 0,
+                atrasadosCount: 0,
+                activosCount: 0,
+                eficiencia: 100,
+                urgentesCount: 0,
+                areaLabels: [],
+                areaData: [],
+                cycleTimesData: { activeAreasData: [], maxTime: 1 }
+            };
         }
-        if (!startDate && !endDate) return true;
-        if (!o.fechaEntregaPrometida) return false;
-        const orderDate = new Date(o.fechaEntregaPrometida);
+
         const start = startDate ? new Date(startDate) : null;
         const end = endDate ? new Date(endDate) : null;
-        if (start) start.setHours(0,0,0,0);
-        if (end) end.setHours(23,59,59,999);
-        if (start && orderDate < start) return false;
-        if (end && orderDate > end) return false;
-        return true;
-    });
+        if (start) start.setHours(0, 0, 0, 0);
+        if (end) end.setHours(23, 59, 59, 999);
 
-    const totalOrders = orders.length;
-    const despachadosCount = orders.filter(o => o.estadoInterno === 'DESPACHADO').length;
+        const filtered = (rawOrders || []).filter(o => {
+            if (!o) return false;
+            if (o.master_id && ['Ensamble', 'Empaque', 'Despachos'].includes(o.areaActual)) {
+                return false;
+            }
+            if (!start && !end) return true;
+            if (!o.fechaEntregaPrometida) return false;
+            const orderDate = new Date(o.fechaEntregaPrometida);
+            if (start && orderDate < start) return false;
+            if (end && orderDate > end) return false;
+            return true;
+        });
 
-    const getEffectiveDate = (o) => {
-        if (!o) return null;
-        const pNum = String(o.pedidoNum || "").toUpperCase();
-        const alertMatch = coordinationAlerts?.find(a => String(a?.pedidoNum || "").toUpperCase() === pNum);
-        return alertMatch?.fechaEntrega;
-    };
+        const alertsMap = new Map();
+        (coordinationAlerts || []).forEach(a => {
+            const k = String(a?.pedidoNum || '').trim().toUpperCase();
+            if (k && !alertsMap.has(k)) alertsMap.set(k, a.fechaEntrega || null);
+        });
 
-    const atrasadosCount = orders.filter(o => o.estadoInterno !== 'DESPACHADO' && getDaysLeft(getEffectiveDate(o)) !== null && getDaysLeft(getEffectiveDate(o)) < 0).length;
-    const activosCount = totalOrders - despachadosCount;
-    const aTiempoCount = totalOrders - atrasadosCount;
+        let despCount = 0;
+        let atrCount = 0;
+        let urgCount = 0;
+        let totalHealth = 0;
+        let healthCount = 0;
+        const areaCounts = {};
+        const activeByAreaMs = {};
+        const activeByAreaCounts = {};
+        const nowMs = Date.now();
 
-    // --- ALGORITMO: ÍNDICE DE SALUD DE PLANTA (PHI) ---
-    const LEAD_TIME_ESTIMADO = 45; // Días
-    const getAreaProgress = (area) => {
-        if (!area) return 0;
-        const a = area.toLowerCase();
-        if (a.includes('administrador') || a.includes('comercial')) return 0.05;
-        if (a.includes('programación') || a.includes('diseño')) return 0.15;
-        if (a.includes('corte') || a.includes('mecanizado')) return 0.35;
-        if (a.includes('soldadura') || a.includes('torno') || a.includes('ebanistería')) return 0.55;
-        if (a.includes('pintura')) return 0.75;
-        if (a.includes('ensamble') || a.includes('armado')) return 0.85;
-        if (a.includes('empaque')) return 0.95;
-        if (a.includes('despacho') || a.includes('entregado')) return 1.0;
-        return 0.1;
-    };
+        filtered.forEach(o => {
+            const pNum = String(o.pedidoNum || '').trim().toUpperCase();
+            const officialDate = alertsMap.get(pNum);
+            const daysLeft = officialDate ? getDaysLeft(officialDate) : null;
 
-    let totalHealth = 0;
-    let healthCount = 0;
+            if (o.estadoInterno === 'DESPACHADO') {
+                despCount++;
+                totalHealth += 100;
+                healthCount++;
+                return;
+            }
 
-    orders.forEach(o => {
-        if (o.estadoInterno === 'DESPACHADO') {
-            totalHealth += 100;
-            healthCount++;
-            return;
-        }
-        
-        const progress = getAreaProgress(o.areaActual);
-        let itemHealth = progress * 100;
-        
-        const officialDate = getEffectiveDate(o); 
-        if (officialDate) {
-            const daysLeft = getDaysLeft(officialDate);
-            if (daysLeft !== null && daysLeft < 0) {
-                itemHealth = itemHealth * 0.5;
-            } else if (daysLeft !== null && daysLeft >= 0) {
-                const daysNeeded = (1 - progress) * LEAD_TIME_ESTIMADO;
-                if (daysLeft >= daysNeeded) {
-                    itemHealth = 100;
-                } else {
-                    itemHealth = (daysLeft / daysNeeded) * 100;
+            if (daysLeft !== null && daysLeft < 0) atrCount++;
+            if (daysLeft !== null && daysLeft >= 0 && daysLeft <= 3) {
+                urgCount++;
+            } else {
+                const areaLow = String(o.areaActual || '').trim().toLowerCase();
+                if (['ensamble', 'empaque', 'despachos', 'despacho'].includes(areaLow)) {
+                    urgCount++;
                 }
             }
-        }
-        
-        totalHealth += itemHealth;
-        healthCount++;
-    });
 
-    const eficiencia = healthCount > 0 ? Math.round(totalHealth / healthCount) : 100;
+            const progress = getAreaProgress(o.areaActual);
+            let itemHealth = progress * 100;
+            if (officialDate && daysLeft !== null) {
+                if (daysLeft < 0) {
+                    itemHealth = itemHealth * 0.5;
+                } else {
+                    const daysNeeded = (1 - progress) * LEAD_TIME_ESTIMADO;
+                    itemHealth = daysLeft >= daysNeeded ? 100 : (daysLeft / daysNeeded) * 100;
+                }
+            }
+            totalHealth += itemHealth;
+            healthCount++;
 
-    const urgentesCount = orders.filter(o => {
-        if (o.estadoInterno === 'DESPACHADO') return false;
-        
-        const officialDate = getEffectiveDate(o);
-        if (officialDate) {
-            const dLeft = getDaysLeft(officialDate);
-            if (dLeft !== null && dLeft >= 0 && dLeft <= 3) return true;
-        }
-        
-        const area = String(o.areaActual).trim().toLowerCase();
-        return ['ensamble', 'empaque', 'despachos', 'despacho'].includes(area);
-    }).length;
+            areaCounts[o.areaActual] = (areaCounts[o.areaActual] || 0) + 1;
 
-    // Tabla de Operaciones Filtrada
-    const tableOrders = orders.filter(o => {
-        const assigned = Array.isArray(o.asignado_a) ? o.asignado_a.join(" ") : (o.asignado_a || "");
-        const matchSearch = (o.pedidoNum || "").toLowerCase().includes(dashSearch.toLowerCase()) || 
-        (o.cliente || "").toLowerCase().includes(dashSearch.toLowerCase()) ||
-        (o.codArticulo || "").toLowerCase().includes(dashSearch.toLowerCase()) ||
-        (o.nombre || "").toLowerCase().includes(dashSearch.toLowerCase()) ||
-        assigned.toLowerCase().includes(dashSearch.toLowerCase());
-        const matchArea = dashArea === 'TODAS' || o.areaActual === dashArea;
-        return matchSearch && matchArea;
-    });
+            if (o.areaActual) {
+                let entryMs = nowMs;
+                if (o.historial && o.historial.length > 0) {
+                    const lastH = o.historial[o.historial.length - 1];
+                    if (lastH && lastH.fecha) entryMs = new Date(lastH.fecha).getTime();
+                }
+                activeByAreaMs[o.areaActual] = (activeByAreaMs[o.areaActual] || 0) + (nowMs - entryMs);
+                activeByAreaCounts[o.areaActual] = (activeByAreaCounts[o.areaActual] || 0) + 1;
+            }
+        });
 
-    // Carga de trabajo por área (Top)
-    const areaCounts = {};
-    orders.filter(o => o.estadoInterno !== 'DESPACHADO').forEach(o => {
-        areaCounts[o.areaActual] = (areaCounts[o.areaActual] || 0) + 1;
-    });
-    const sortedAreas = Object.entries(areaCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
-    const areaLabels = sortedAreas.map(a => a[0]);
-    const areaData = sortedAreas.map(a => a[1]);
+        const sortedAreas = Object.entries(areaCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+        const activeAreasData = AREAS_RECEPCION.map(areaKey => {
+            const cnt = activeByAreaCounts[areaKey] || 0;
+            if (cnt === 0) return { label: areaKey, time: 0, text: '0 Artículos', status: 'empty' };
+            const avgMs = activeByAreaMs[areaKey] / cnt;
+            const d = avgMs / (1000 * 60 * 60 * 24);
+            let status = 'normal';
+            if (d > 4) status = 'critical';
+            else if (d > 2) status = 'warning';
+            return { label: areaKey, time: d, text: `${d.toFixed(1)} Días`, status };
+        });
+        const maxTime = Math.max(...activeAreasData.map(d => d.time), 1);
+
+        return {
+            orders: filtered,
+            totalOrders: filtered.length,
+            despachadosCount: despCount,
+            atrasadosCount: atrCount,
+            activosCount: filtered.length - despCount,
+            eficiencia: healthCount > 0 ? Math.round(totalHealth / healthCount) : 100,
+            urgentesCount: urgCount,
+            areaLabels: sortedAreas.map(a => a[0]),
+            areaData: sortedAreas.map(a => a[1]),
+            cycleTimesData: { activeAreasData, maxTime }
+        };
+    }, [rawOrders, coordinationAlerts, startDate, endDate, isHiddenDrawer]);
+
+    // Tabla de Operaciones Filtrada (con debounce y useMemo)
+    const tableOrders = useMemo(() => {
+        if (isHiddenDrawer) return [];
+        const q = debouncedDashSearch.toLowerCase().trim();
+        return orders.filter(o => {
+            const matchArea = dashArea === 'TODAS' || o.areaActual === dashArea;
+            if (!matchArea) return false;
+            if (!q) return true;
+            const assigned = Array.isArray(o.asignado_a) ? o.asignado_a.join(" ") : (o.asignado_a || "");
+            return (
+                (o.pedidoNum || "").toLowerCase().includes(q) || 
+                (o.cliente || "").toLowerCase().includes(q) ||
+                (o.codArticulo || "").toLowerCase().includes(q) ||
+                (o.nombre || "").toLowerCase().includes(q) ||
+                assigned.toLowerCase().includes(q)
+            );
+        });
+    }, [orders, debouncedDashSearch, dashArea, isHiddenDrawer]);
 
     // Cargar Scripts (Chart.js y Plotly) y renderizar gráficos
     useEffect(() => {
@@ -330,53 +393,25 @@ const AdvancedExecutiveDashboard = ({
                             <div className="bg-[var(--color-surface)] p-6 rounded-2xl md:rounded-3xl border border-[var(--color-border)] shadow-sm">
                                 <h4 className="text-xs md:text-sm font-black uppercase tracking-widest theme-text-muted mb-4">Tiempos de Ciclo en Planta (Real-Time)</h4>
                                 <div className="space-y-4">
-                                    {(() => {
-                                        const areasData = AREAS_RECEPCION.map(areaKey => {
-                                            const act = orders.filter(o => o?.areaActual === areaKey && o?.estadoInterno !== 'DESPACHADO');
-                                            if (act.length === 0) return { label: areaKey, time: 0, text: '0 Artículos', status: 'empty' };
-                                            
-                                            let totalMs = 0;
-                                            act.forEach(o => {
-                                                let entryMs = Date.now();
-                                                if (o.historial && o.historial.length > 0) {
-                                                    const lastH = o.historial[o.historial.length - 1];
-                                                    if (lastH && lastH.fecha) entryMs = new Date(lastH.fecha).getTime();
-                                                }
-                                                totalMs += (Date.now() - entryMs);
-                                            });
-                                            const avgMs = totalMs / act.length;
-                                            const d = avgMs / (1000 * 60 * 60 * 24);
-                                            
-                                            let status = 'normal';
-                                            if (d > 4) status = 'critical';
-                                            else if (d > 2) status = 'warning';
-                                            
-                                            return { label: areaKey, time: d, text: `${d.toFixed(1)} Días`, status };
-                                        });
-                                        
-                                        const activeAreasData = areasData;
-                                        const maxTime = Math.max(...activeAreasData.map(d => d.time), 1);
-                                        return activeAreasData.map((item, idx) => {
-                                            let bgClass = 'bg-slate-200';
-                                            let textClass = 'theme-text-muted';
-                                            let icon = null;
-                                            if (item.status === 'normal') { bgClass = 'bg-emerald-500'; textClass = 'text-white'; }
-                                            if (item.status === 'warning') { bgClass = 'bg-amber-400'; textClass = 'text-white'; icon = <Clock size={12} className="inline mr-1" />; }
-                                            if (item.status === 'critical') { bgClass = 'bg-rose-600 animate-pulse'; textClass = 'text-white'; icon = <AlertTriangle size={12} className="inline mr-1" />; }
+                                    {cycleTimesData.activeAreasData.map((item, idx) => {
+                                        let bgClass = 'bg-slate-200';
+                                        let icon = null;
+                                        if (item.status === 'normal') { bgClass = 'bg-emerald-500'; }
+                                        if (item.status === 'warning') { bgClass = 'bg-amber-400'; icon = <Clock size={12} className="inline mr-1" />; }
+                                        if (item.status === 'critical') { bgClass = 'bg-rose-600'; icon = <AlertTriangle size={12} className="inline mr-1" />; }
 
-                                            return (
-                                                <div key={idx} className="text-xs">
-                                                    <div className="flex justify-between font-bold mb-1">
-                                                        <span className="theme-text-main truncate mr-2">{item.label}</span>
-                                                        <span className={item.status === 'critical' ? 'text-rose-600 font-black' : 'theme-text-muted'}>{icon}{item.text}</span>
-                                                    </div>
-                                                    <div className="w-full bg-slate-100 dark:bg-slate-800 rounded-full h-2 overflow-hidden">
-                                                        <div className={`h-2 rounded-full transition-all duration-700 ${bgClass}`} style={{ width: `${item.time > 0 ? Math.max((item.time / maxTime) * 100, 5) : 0}%` }}></div>
-                                                    </div>
+                                        return (
+                                            <div key={idx} className="text-xs">
+                                                <div className="flex justify-between font-bold mb-1">
+                                                    <span className="theme-text-main truncate mr-2">{item.label}</span>
+                                                    <span className={item.status === 'critical' ? 'text-rose-600 font-black' : 'theme-text-muted'}>{icon}{item.text}</span>
                                                 </div>
-                                            );
-                                        });
-                                    })()}
+                                                <div className="w-full bg-slate-100 dark:bg-slate-800 rounded-full h-2 overflow-hidden">
+                                                    <div className={`h-2 rounded-full transition-all duration-300 ${bgClass}`} style={{ width: `${item.time > 0 ? Math.max((item.time / cycleTimesData.maxTime) * 100, 5) : 0}%` }}></div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
                                 </div>
                             </div>
                         </div>
@@ -415,7 +450,7 @@ const AdvancedExecutiveDashboard = ({
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {tableOrders.map(o => (
+                                    {tableOrders.slice(0, visibleTableRows).map(o => (
                                         <tr key={o.id} className="border-b theme-border hover:theme-bg-card/50 transition-colors text-xs md:text-sm">
                                             <td className="p-4 font-black theme-text-main">#{o.pedidoNum}</td>
                                             <td className="p-4">
@@ -442,6 +477,19 @@ const AdvancedExecutiveDashboard = ({
                                             </td>
                                         </tr>
                                     ))}
+                                    {tableOrders.length > visibleTableRows && (
+                                        <tr>
+                                            <td colSpan="7" className="p-4 text-center">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setVisibleTableRows(prev => prev + 30)}
+                                                    className="px-5 py-2 rounded-xl bg-[var(--color-primary)]/15 hover:bg-[var(--color-primary)]/25 theme-text-main font-black text-xs uppercase cursor-pointer transition-colors"
+                                                >
+                                                    Cargar más registros ({tableOrders.length - visibleTableRows} restantes)
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    )}
                                     {tableOrders.length === 0 && <tr><td colSpan="7" className="p-8 text-center theme-text-muted font-black uppercase text-xs md:text-sm">No hay resultados</td></tr>}
                                 </tbody>
                             </table>
@@ -471,7 +519,7 @@ const AdvancedExecutiveDashboard = ({
             <>
                 {/* Backdrop */}
                 <div 
-                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[120] transition-opacity animate-in fade-in duration-200"
+                    className="fixed inset-0 bg-slate-950/75 z-[120] transition-opacity animate-in fade-in duration-150"
                     onClick={onClose}
                 />
 

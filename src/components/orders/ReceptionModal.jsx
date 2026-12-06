@@ -201,7 +201,7 @@ const ReceptionModal = ({ processReception, processBulkReception }) => {
     };
 
     return (
-        <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[110] flex items-center justify-center p-2 md:p-4">
+        <div className="fixed inset-0 bg-slate-900/75 z-[110] flex items-center justify-center p-2 md:p-4">
             <div className="w-full max-w-4xl bg-white dark:bg-[#111827] h-[90vh] md:h-[85vh] rounded-2xl flex flex-col border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden animate-in zoom-in duration-300">
                 
                 {/* HEADER CON PESTAÑAS */}
@@ -291,7 +291,7 @@ const ReceptionModal = ({ processReception, processBulkReception }) => {
                                                 <div className="flex justify-between items-start">
                                                     <p className="text-sm md:text-base font-bold uppercase text-red-600 dark:text-red-400">{item.codArticulo} - {item.nombre}</p>
                                                 </div>
-                                                <p className="text-sm text-red-500 mt-1 font-black animate-pulse">{item.estadoInterno}</p>
+                                                <p className="text-sm text-red-500 mt-1 font-black">{item.estadoInterno}</p>
                                             </div>
                                         ))}
                                     </div>

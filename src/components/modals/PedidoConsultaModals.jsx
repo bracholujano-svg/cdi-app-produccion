@@ -220,7 +220,7 @@ export function PedidoDashboardModal({
 
   return (
     <div
-      className="fixed inset-0 z-[130] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[130] bg-slate-950/75 flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
@@ -483,7 +483,7 @@ export function PedidoDashboardModal({
                           CANT: {item.cantidad || 1}
                         </span>
                         {isLagging && (
-                          <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-amber-500 text-slate-950 animate-pulse">
+                          <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-amber-500 text-slate-950">
                             ⚠️ Rezagado
                           </span>
                         )}
@@ -623,7 +623,7 @@ export function ProductTraceabilityModal({ contextData, onClose }) {
 
   return (
     <div
-      className="fixed inset-0 z-[140] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[140] bg-slate-950/75 flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div

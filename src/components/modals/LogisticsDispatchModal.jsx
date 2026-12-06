@@ -144,7 +144,7 @@ export default function LogisticsDispatchModal({
   const totalUnidades = orders.reduce((sum, o) => sum + (parseInt(o.cantidad) || 1), 0);
 
   return (
-    <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[150] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200">
+    <div className="fixed inset-0 bg-slate-900/75 z-[150] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150">
       <div className="bg-white dark:bg-[#111827] w-full max-w-2xl max-h-[92vh] rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
         {/* Cabecera del Modal */}
         <div className="px-5 py-4 border-b border-[#D4AF37]/30 flex items-center justify-between bg-[#1E293B] text-white">

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
     X, ShieldCheck, CheckCircle2, AlertTriangle, AlertOctagon, 
     Calendar, ChevronUp, ChevronDown, Activity, Filter, Search, Award
@@ -6,6 +6,7 @@ import {
 import { AREAS } from '../../utils/constants';
 import { WindowControls, MinimizedWindowDock } from '../ui/WindowControls';
 import CDILogo from '../ui/CDILogo';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 const QualityDashboardModal = ({ orders: rawOrders = [], coordinationAlerts = [], onClose }) => {
     const [startDate, setStartDate] = useState('');
@@ -13,114 +14,186 @@ const QualityDashboardModal = ({ orders: rawOrders = [], coordinationAlerts = []
     const [showQualityObs, setShowQualityObs] = useState(true);
     const [obsFilter, setObsFilter] = useState('TODOS');
     const [searchTerm, setSearchTerm] = useState('');
+    const debouncedSearch = useDebouncedValue(searchTerm, 250);
+    const [visibleNotesCount, setVisibleNotesCount] = useState(25);
     const [isMaximized, setIsMaximized] = useState(true);
     const [isMinimized, setIsMinimized] = useState(false);
     const chartsRef = useRef({});
 
-    // 1. Filtrado por fechas
-    const orders = rawOrders.filter(o => {
-        if (!o) return false;
-        if (o.master_id && ['Ensamble', 'Empaque', 'Despachos'].includes(o.areaActual)) {
-            return false;
-        }
-        if (!startDate && !endDate) return true;
-        if (!o.fechaEntregaPrometida) return false;
-        const orderDate = new Date(o.fechaEntregaPrometida);
+    useEffect(() => {
+        setVisibleNotesCount(25);
+    }, [obsFilter, debouncedSearch, startDate, endDate]);
+
+    // 1. Filtrado por fechas (suspendido cuando está minimizado)
+    const orders = useMemo(() => {
+        if (isMinimized) return [];
         const start = startDate ? new Date(startDate) : null;
         const end = endDate ? new Date(endDate) : null;
-        if (start) start.setHours(0,0,0,0);
-        if (end) end.setHours(23,59,59,999);
-        if (start && orderDate < start) return false;
-        if (end && orderDate > end) return false;
-        return true;
-    });
+        if (start) start.setHours(0, 0, 0, 0);
+        if (end) end.setHours(23, 59, 59, 999);
 
-    const basePlanta = orders.length;
+        return (rawOrders || []).filter((o) => {
+            if (!o) return false;
+            if (o.master_id && ['Ensamble', 'Empaque', 'Despachos'].includes(o.areaActual)) {
+                return false;
+            }
+            if (!start && !end) return true;
+            if (!o.fechaEntregaPrometida) return false;
+            const orderDate = new Date(o.fechaEntregaPrometida);
+            if (start && orderDate < start) return false;
+            if (end && orderDate > end) return false;
+            return true;
+        });
+    }, [rawOrders, startDate, endDate, isMinimized]);
 
-    // 2. Cálculos ISO 9001 de Calidad
-    let itemsAprobados = 0;
-    let itemsRechazados = 0;
-    let itemsRetrabajo = 0;
-    let itemsSinInspeccion = 0;
-    let totalInspeccionesRealizadas = 0;
-    const allQualityNotes = [];
-    
-    orders.forEach(o => {
-        if (!o.bitacoraCalidad || o.bitacoraCalidad.length === 0) {
-            itemsSinInspeccion++;
-        } else {
-            // ISO 9001: El estado actual del producto lo dicta su ÚLTIMA inspección registrada
-            const lastQ = o.bitacoraCalidad[o.bitacoraCalidad.length - 1];
-            if (lastQ.estado === 'APROBADO') itemsAprobados++;
-            if (lastQ.estado === 'RECHAZADO') itemsRechazados++;
-            if (lastQ.estado === 'RETRABAJO') itemsRetrabajo++;
-            
-            totalInspeccionesRealizadas += o.bitacoraCalidad.length;
+    // 2. Cálculos ISO 9001 memorizados (suspendidos cuando está minimizado)
+    const qualityStats = useMemo(() => {
+        if (isMinimized) {
+            return {
+                basePlanta: 0,
+                itemsAprobados: 0,
+                itemsRechazados: 0,
+                itemsRetrabajo: 0,
+                itemsSinInspeccion: 0,
+                totalInspeccionesRealizadas: 0,
+                allQualityNotes: [],
+                sortedSecciones: [],
+                maxTasa: 0,
+                barColors: [],
+                itemsInspeccionados: 0,
+                porcentajeInspeccionado: '0.0',
+                porcentajeAprobado: '0.0',
+                porcentajeRetrabajo: '0.0',
+                porcentajeRechazo: '0.0'
+            };
         }
 
-        (o.bitacoraCalidad || []).forEach(q => {
-            allQualityNotes.push({
-                ...q,
-                pedidoNum: o.pedidoNum || "S/N",
-                codArticulo: o.codArticulo || "S/N",
-                cliente: o.cliente || "S/N"
+        const basePlanta = orders.length;
+        let itemsAprobados = 0;
+        let itemsRechazados = 0;
+        let itemsRetrabajo = 0;
+        let itemsSinInspeccion = 0;
+        let totalInspeccionesRealizadas = 0;
+        const allQualityNotes = [];
+
+        orders.forEach((o) => {
+            if (!o.bitacoraCalidad || o.bitacoraCalidad.length === 0) {
+                itemsSinInspeccion++;
+            } else {
+                const lastQ = o.bitacoraCalidad[o.bitacoraCalidad.length - 1];
+                if (lastQ.estado === 'APROBADO') itemsAprobados++;
+                if (lastQ.estado === 'RECHAZADO') itemsRechazados++;
+                if (lastQ.estado === 'RETRABAJO') itemsRetrabajo++;
+                totalInspeccionesRealizadas += o.bitacoraCalidad.length;
+            }
+
+            (o.bitacoraCalidad || []).forEach((q) => {
+                allQualityNotes.push({
+                    ...q,
+                    pedidoNum: o.pedidoNum || 'S/N',
+                    codArticulo: o.codArticulo || 'S/N',
+                    cliente: o.cliente || 'S/N'
+                });
             });
         });
-    });
-    
-    allQualityNotes.sort((a, b) => new Date(b.fecha || 0) - new Date(a.fecha || 0));
 
-    // Análisis de Reprocesos por Sección
-    const seccionesReprocesos = {};
-    AREAS.forEach(a => seccionesReprocesos[a] = { totalItems: 0, retrabajos: 0, causasRaw: [] });
-    orders.forEach(o => {
-        const seccion = o.areaActual;
-        if (!seccion) return;
-        
-        if (!seccionesReprocesos[seccion]) {
-            seccionesReprocesos[seccion] = { totalItems: 0, retrabajos: 0, causasRaw: [] };
-        }
-        seccionesReprocesos[seccion].totalItems++;
-        
-        (o.bitacoraCalidad || []).forEach(q => {
-            if (q.estado === 'RETRABAJO') {
-                seccionesReprocesos[seccion].retrabajos++;
-                if (q.observacion) seccionesReprocesos[seccion].causasRaw.push(q.observacion);
+        allQualityNotes.sort((a, b) => new Date(b.fecha || 0) - new Date(a.fecha || 0));
+
+        const seccionesReprocesos = {};
+        AREAS.forEach((a) => {
+            seccionesReprocesos[a] = { totalItems: 0, retrabajos: 0, causasRaw: [] };
+        });
+
+        orders.forEach((o) => {
+            const seccion = o.areaActual;
+            if (!seccion) return;
+            if (!seccionesReprocesos[seccion]) {
+                seccionesReprocesos[seccion] = { totalItems: 0, retrabajos: 0, causasRaw: [] };
             }
+            seccionesReprocesos[seccion].totalItems++;
+
+            (o.bitacoraCalidad || []).forEach((q) => {
+                if (q.estado === 'RETRABAJO') {
+                    seccionesReprocesos[seccion].retrabajos++;
+                    if (q.observacion) seccionesReprocesos[seccion].causasRaw.push(q.observacion);
+                }
+            });
         });
-    });
 
-    const extractTopCauses = (arr) => {
-        const counts = {};
-        arr.forEach(item => {
-            const clean = item.trim();
-            if(clean && clean !== "Sin observaciones") counts[clean] = (counts[clean] || 0) + 1;
+        const extractTopCauses = (arr) => {
+            const counts = {};
+            arr.forEach((item) => {
+                const clean = item.trim();
+                if (clean && clean !== 'Sin observaciones') counts[clean] = (counts[clean] || 0) + 1;
+            });
+            return Object.entries(counts)
+                .sort((a, b) => b[1] - a[1])
+                .map((e) => e[0])
+                .slice(0, 3);
+        };
+
+        const sortedSecciones = Object.entries(seccionesReprocesos)
+            .map(([nombre, stats]) => {
+                const tasa = basePlanta > 0 ? (stats.retrabajos / basePlanta) * 100 : 0;
+                return { nombre, tasa, causas: extractTopCauses(stats.causasRaw), retrabajos: stats.retrabajos };
+            })
+            .filter((s) => s.retrabajos > 0)
+            .sort((a, b) => b.tasa - a.tasa);
+
+        const maxTasa = sortedSecciones.length > 0 ? sortedSecciones[0].tasa : 0;
+        const barColors = sortedSecciones.map((s) => {
+            const ratio = maxTasa > 0 ? s.tasa / maxTasa : 0;
+            return `hsl(${(1 - ratio) * 120}, 84%, 55%)`;
         });
-        return Object.entries(counts).sort((a,b) => b[1] - a[1]).map(e => e[0]).slice(0, 3);
-    };
 
-    const sortedSecciones = Object.entries(seccionesReprocesos)
-        .map(([nombre, stats]) => {
-            const tasa = basePlanta > 0 ? (stats.retrabajos / basePlanta) * 100 : 0;
-            return { nombre, tasa, causas: extractTopCauses(stats.causasRaw), retrabajos: stats.retrabajos };
-        })
-        .filter(s => s.retrabajos > 0)
-        .sort((a, b) => b.tasa - a.tasa);
+        const itemsInspeccionados = itemsAprobados + itemsRechazados + itemsRetrabajo;
+        const porcentajeInspeccionado = basePlanta > 0 ? ((itemsInspeccionados / basePlanta) * 100).toFixed(1) : '0.0';
+        const porcentajeAprobado = basePlanta > 0 ? ((itemsAprobados / basePlanta) * 100).toFixed(1) : '0.0';
+        const porcentajeRetrabajo = basePlanta > 0 ? ((itemsRetrabajo / basePlanta) * 100).toFixed(1) : '0.0';
+        const porcentajeRechazo = basePlanta > 0 ? ((itemsRechazados / basePlanta) * 100).toFixed(1) : '0.0';
 
-    const maxTasa = sortedSecciones.length > 0 ? sortedSecciones[0].tasa : 0;
-    const barColors = sortedSecciones.map(s => {
-        const ratio = maxTasa > 0 ? s.tasa / maxTasa : 0;
-        return `hsl(${(1 - ratio) * 120}, 84%, 55%)`; 
-    });
+        return {
+            basePlanta,
+            itemsAprobados,
+            itemsRechazados,
+            itemsRetrabajo,
+            itemsSinInspeccion,
+            totalInspeccionesRealizadas,
+            allQualityNotes,
+            sortedSecciones,
+            maxTasa,
+            barColors,
+            itemsInspeccionados,
+            porcentajeInspeccionado,
+            porcentajeAprobado,
+            porcentajeRetrabajo,
+            porcentajeRechazo
+        };
+    }, [orders, isMinimized]);
 
-    const itemsInspeccionados = itemsAprobados + itemsRechazados + itemsRetrabajo;
-    const porcentajeInspeccionado = basePlanta > 0 ? ((itemsInspeccionados / basePlanta) * 100).toFixed(1) : "0.0";
-    const porcentajeAprobado = basePlanta > 0 ? ((itemsAprobados / basePlanta) * 100).toFixed(1) : "0.0";
-    const porcentajeRetrabajo = basePlanta > 0 ? ((itemsRetrabajo / basePlanta) * 100).toFixed(1) : "0.0";
-    const porcentajeRechazo = basePlanta > 0 ? ((itemsRechazados / basePlanta) * 100).toFixed(1) : "0.0";
+    const {
+        basePlanta,
+        itemsAprobados,
+        itemsRechazados,
+        itemsRetrabajo,
+        itemsSinInspeccion,
+        totalInspeccionesRealizadas,
+        allQualityNotes,
+        sortedSecciones,
+        maxTasa,
+        barColors,
+        itemsInspeccionados,
+        porcentajeInspeccionado,
+        porcentajeAprobado,
+        porcentajeRetrabajo,
+        porcentajeRechazo
+    } = qualityStats;
 
-    // Cargar Chart.js y renderizar gráficos de calidad
+    // Cargar Chart.js y renderizar gráficos de calidad solo cuando el modal es visible
     useEffect(() => {
+        if (isMinimized) return;
+
+        let cancelled = false;
         const loadScriptsAndDraw = async () => {
             if (!window.Chart) {
                 const chartScript = document.createElement('script');
@@ -128,6 +201,7 @@ const QualityDashboardModal = ({ orders: rawOrders = [], coordinationAlerts = []
                 document.head.appendChild(chartScript);
                 await new Promise(r => chartScript.onload = r);
             }
+            if (cancelled) return;
 
             // Destruir instancias previas
             Object.values(chartsRef.current).forEach(c => c && c.destroy && c.destroy());
@@ -185,34 +259,44 @@ const QualityDashboardModal = ({ orders: rawOrders = [], coordinationAlerts = []
         loadScriptsAndDraw();
 
         return () => {
+            cancelled = true;
             Object.values(chartsRef.current).forEach(c => c && c.destroy && c.destroy());
         };
-    }, [orders, itemsAprobados, itemsRetrabajo, itemsRechazados, itemsSinInspeccion]);
+    }, [isMinimized, basePlanta, itemsAprobados, itemsRetrabajo, itemsRechazados, itemsSinInspeccion, sortedSecciones, barColors, maxTasa]);
 
-    // Filtrar notas de observación
-    const filteredNotes = allQualityNotes.filter(q => {
-        const matchObs = obsFilter === 'TODOS' || q.estado === obsFilter;
-        const matchSearch = !searchTerm || 
-            (q.pedidoNum && q.pedidoNum.toLowerCase().includes(searchTerm.toLowerCase())) ||
-            (q.cliente && q.cliente.toLowerCase().includes(searchTerm.toLowerCase())) ||
-            (q.codArticulo && q.codArticulo.toLowerCase().includes(searchTerm.toLowerCase())) ||
-            (q.observacion && q.observacion.toLowerCase().includes(searchTerm.toLowerCase()));
-        return matchObs && matchSearch;
-    });
+    // Filtrar notas de observación con debounce y useMemo
+    const filteredNotes = useMemo(() => {
+        if (isMinimized) return [];
+        const qTerm = debouncedSearch.trim().toLowerCase();
+        return allQualityNotes.filter(q => {
+            const matchObs = obsFilter === 'TODOS' || q.estado === obsFilter;
+            const matchSearch = !qTerm || 
+                (q.pedidoNum && q.pedidoNum.toLowerCase().includes(qTerm)) ||
+                (q.cliente && q.cliente.toLowerCase().includes(qTerm)) ||
+                (q.codArticulo && q.codArticulo.toLowerCase().includes(qTerm)) ||
+                (q.observacion && q.observacion.toLowerCase().includes(qTerm));
+            return matchObs && matchSearch;
+        });
+    }, [allQualityNotes, obsFilter, debouncedSearch, isMinimized]);
+
+    if (isMinimized) {
+        return (
+            <MinimizedWindowDock
+                isMinimized={true}
+                title="Calidad & ISO 9001"
+                subtitle="Auditoría y Trazabilidad en segundo plano"
+                icon={ShieldCheck}
+                accentClass="bg-[#1E293B] text-[#D4AF37]"
+                onRestore={() => setIsMinimized(false)}
+                onClose={onClose}
+            />
+        );
+    }
 
     return (
         <>
-        <MinimizedWindowDock
-            isMinimized={isMinimized}
-            title="Calidad & ISO 9001"
-            subtitle="Auditoría y Trazabilidad en segundo plano"
-            icon={ShieldCheck}
-            accentClass="bg-[#1E293B] text-[#D4AF37]"
-            onRestore={() => setIsMinimized(false)}
-            onClose={onClose}
-        />
-        <div className={`${isMinimized ? 'hidden' : 'fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[110] flex items-center justify-center animate-in fade-in duration-200'} ${isMaximized ? 'p-0' : 'p-2 md:p-4'}`}>
-            <div className={`bg-[#F4F5F7] dark:bg-[#0B1120] overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col transition-all duration-200 ${isMaximized ? 'w-screen h-screen rounded-none' : 'w-[90vw] h-[85vh] rounded-2xl shadow-xl'}`}>
+        <div className={`fixed inset-0 bg-slate-900/75 z-[110] flex items-center justify-center animate-in fade-in duration-150 ${isMaximized ? 'p-0' : 'p-2 md:p-4'}`}>
+            <div className={`bg-[#F4F5F7] dark:bg-[#0B1120] overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col ${isMaximized ? 'w-screen h-screen rounded-none' : 'w-[90vw] h-[85vh] rounded-2xl shadow-xl'}`}>
                 
                 {/* Cabecera Principal */}
                 <div className="px-4 md:px-6 py-3.5 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -428,38 +512,49 @@ const QualityDashboardModal = ({ orders: rawOrders = [], coordinationAlerts = []
 
                         <div className="p-4 max-h-96 overflow-y-auto custom-scrollbar space-y-3">
                             {filteredNotes.length > 0 ? (
-                                filteredNotes.slice(0, 50).map((q, idx) => (
-                                    <div 
-                                        key={idx} 
-                                        className={`p-3.5 rounded-xl border-l-4 border theme-border bg-white dark:bg-slate-900 shadow-sm ${
-                                            q.estado === 'APROBADO' ? 'border-l-emerald-500' :
-                                            q.estado === 'RETRABAJO' ? 'border-l-amber-500' : 'border-l-rose-500'
-                                        }`}
-                                    >
-                                        <div className="flex justify-between items-start gap-2 mb-1">
-                                            <span className="font-black text-sm uppercase theme-text-main">
-                                                PED: {q.pedidoNum} | ART: {q.codArticulo}
-                                            </span>
-                                            <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
-                                                q.estado === 'APROBADO' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' :
-                                                q.estado === 'RETRABAJO' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' :
-                                                'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
-                                            }`}>
-                                                {q.estado}
-                                            </span>
+                                <>
+                                    {filteredNotes.slice(0, visibleNotesCount).map((q, idx) => (
+                                        <div 
+                                            key={idx} 
+                                            className={`p-3.5 rounded-xl border-l-4 border theme-border bg-white dark:bg-slate-900 shadow-sm ${
+                                                q.estado === 'APROBADO' ? 'border-l-emerald-500' :
+                                                q.estado === 'RETRABAJO' ? 'border-l-amber-500' : 'border-l-rose-500'
+                                            }`}
+                                        >
+                                            <div className="flex justify-between items-start gap-2 mb-1">
+                                                <span className="font-black text-sm uppercase theme-text-main">
+                                                    PED: {q.pedidoNum} | ART: {q.codArticulo}
+                                                </span>
+                                                <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
+                                                    q.estado === 'APROBADO' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' :
+                                                    q.estado === 'RETRABAJO' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' :
+                                                    'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                                                }`}>
+                                                    {q.estado}
+                                                </span>
+                                            </div>
+                                            <p className="text-xs font-semibold theme-text-muted uppercase mb-1">
+                                                Cliente: {q.cliente}
+                                            </p>
+                                            <p className="text-xs italic theme-text-main mb-2">
+                                                "{q.observacion || 'Sin observación adicional'}"
+                                            </p>
+                                            <div className="flex justify-between items-center text-[10px] font-bold text-slate-400 uppercase pt-2 border-t border-slate-100 dark:border-slate-800">
+                                                <span>Inspector: {q.inspector || 'S/N'}</span>
+                                                <span>{q.fecha ? new Date(q.fecha).toLocaleString() : 'Sin fecha'}</span>
+                                            </div>
                                         </div>
-                                        <p className="text-xs font-semibold theme-text-muted uppercase mb-1">
-                                            Cliente: {q.cliente}
-                                        </p>
-                                        <p className="text-xs italic theme-text-main mb-2">
-                                            "{q.observacion || 'Sin observación adicional'}"
-                                        </p>
-                                        <div className="flex justify-between items-center text-[10px] font-bold text-slate-400 uppercase pt-2 border-t border-slate-100 dark:border-slate-800">
-                                            <span>Inspector: {q.inspector || 'S/N'}</span>
-                                            <span>{q.fecha ? new Date(q.fecha).toLocaleString() : 'Sin fecha'}</span>
-                                        </div>
-                                    </div>
-                                ))
+                                    ))}
+                                    {filteredNotes.length > visibleNotesCount && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setVisibleNotesCount((prev) => prev + 25)}
+                                            className="w-full py-2.5 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs uppercase tracking-wide border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                                        >
+                                            Cargar más observaciones ({filteredNotes.length - visibleNotesCount} restantes)
+                                        </button>
+                                    )}
+                                </>
                             ) : (
                                 <div className="py-12 text-center text-xs font-bold uppercase theme-text-muted">
                                     No hay registros de calidad que coincidan con el filtro.

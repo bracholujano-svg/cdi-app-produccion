@@ -15,38 +15,73 @@ export default function EtpSupervisorDashboard({ supervisorProfile }) {
     useEffect(() => {
         fetchPendientes();
 
-        const channel = supabase
-            .channel('etp_pendientes')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'colores_aprobados' }, payload => {
-                if (payload.eventType === 'DELETE' && payload.old?.id) {
-                    setPendientes(prev => prev.filter(c => c.id !== payload.old.id));
-                    return;
-                }
-                const row = payload.new;
-                if (!row?.id) return;
-                const lightRow = {
-                    id: row.id,
-                    sistema_color: row.sistema_color,
-                    codigo_objetivo: row.codigo_objetivo,
-                    color_hexadecimal: row.color_hexadecimal,
-                    estado_aprobacion: row.estado_aprobacion,
-                    created_at: row.created_at
-                };
-                if (row.estado_aprobacion === 'pendiente_revision') {
-                    setPendientes(prev => {
-                        const exists = prev.some(c => c.id === row.id);
-                        return exists
-                            ? prev.map(c => (c.id === row.id ? lightRow : c))
-                            : [lightRow, ...prev];
-                    });
-                } else {
-                    setPendientes(prev => prev.filter(c => c.id !== row.id));
-                }
-            })
-            .subscribe();
+        const handleEtpPayload = (payload) => {
+            if (payload.eventType === 'DELETE' && payload.old?.id) {
+                setPendientes(prev => prev.filter(c => c.id !== payload.old.id));
+                return;
+            }
+            const row = payload.new;
+            if (!row?.id) return;
+            const lightRow = {
+                id: row.id,
+                sistema_color: row.sistema_color,
+                codigo_objetivo: row.codigo_objetivo,
+                color_hexadecimal: row.color_hexadecimal,
+                estado_aprobacion: row.estado_aprobacion,
+                created_at: row.created_at
+            };
+            if (row.estado_aprobacion === 'pendiente_revision') {
+                setPendientes(prev => {
+                    const exists = prev.some(c => c.id === row.id);
+                    return exists
+                        ? prev.map(c => (c.id === row.id ? lightRow : c))
+                        : [lightRow, ...prev];
+                });
+            } else {
+                setPendientes(prev => prev.filter(c => c.id !== row.id));
+            }
+        };
+
+        let channel = null;
+        const cleanupChannel = () => {
+            if (channel) {
+                supabase.removeChannel(channel);
+                channel = null;
+            }
+        };
+        const setupChannel = () => {
+            cleanupChannel();
+            channel = supabase
+                .channel('etp_pendientes')
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'colores_aprobados' }, handleEtpPayload)
+                .subscribe();
+        };
+
+        setupChannel();
+
+        const handlePageShow = (event) => {
+            if (event?.persisted) {
+                setupChannel();
+                fetchPendientes();
+            }
+        };
+        const handlePageHide = (event) => {
+            if (event?.persisted) {
+                cleanupChannel();
+            }
+        };
+
+        if (typeof window !== 'undefined') {
+            window.addEventListener('pageshow', handlePageShow);
+            window.addEventListener('pagehide', handlePageHide);
+        }
 
         return () => {
-            supabase.removeChannel(channel);
+            cleanupChannel();
+            if (typeof window !== 'undefined') {
+                window.removeEventListener('pageshow', handlePageShow);
+                window.removeEventListener('pagehide', handlePageHide);
+            }
         };
     }, []);
 

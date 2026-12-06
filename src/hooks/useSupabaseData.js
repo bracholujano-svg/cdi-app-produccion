@@ -343,24 +343,58 @@ export const useSupabaseData = () => {
             }, 4000);
         };
 
-        try {
-            const channels = supabase.channel('custom-all-channel')
+        let mrpChannel = null;
+
+        const cleanupMrpChannel = () => {
+            if (mrpChannel) {
+                supabase.removeChannel(mrpChannel);
+                mrpChannel = null;
+            }
+        };
+
+        const setupMrpChannel = () => {
+            cleanupMrpChannel();
+            mrpChannel = supabase.channel('custom-all-channel')
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'inventario' }, handleRealtimeInventario)
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'requerimientos_pedido' }, handleRealtimeRequerimientos)
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'ribisoft_pedidos' }, handleRealtimeRibisoft)
                 .subscribe();
-            
+        };
+
+        const handlePageShow = (event) => {
+            if (!isMounted) return;
+            if (event?.persisted) {
+                setupMrpChannel();
+                loadFromCacheAndFetch({ forceDelta: false });
+            }
+        };
+
+        const handlePageHide = (event) => {
+            if (event?.persisted) {
+                cleanupMrpChannel();
+            }
+        };
+
+        try {
+            setupMrpChannel();
+            if (typeof window !== 'undefined') {
+                window.addEventListener('pageshow', handlePageShow);
+                window.addEventListener('pagehide', handlePageHide);
+            }
+
             return () => { 
                 isMounted = false;
                 triggerMrpDeltaRef.current = null;
                 clearTimeout(workerDebounceTimeout);
                 clearTimeout(ribiRealtimeTimeout);
-                supabase.removeChannel(channels); 
+                cleanupMrpChannel();
                 if (workerRef.current) workerRef.current.terminate();
                 authListener?.subscription?.unsubscribe();
                 if (typeof window !== 'undefined') {
                     window.removeEventListener('cdi-erp-synced', handleErpSyncEvent);
                     window.removeEventListener('cdi-force-sync', handleForceSyncEvent);
+                    window.removeEventListener('pageshow', handlePageShow);
+                    window.removeEventListener('pagehide', handlePageHide);
                     document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
                 }
             };
@@ -370,11 +404,14 @@ export const useSupabaseData = () => {
                 triggerMrpDeltaRef.current = null;
                 clearTimeout(workerDebounceTimeout);
                 clearTimeout(ribiRealtimeTimeout);
+                cleanupMrpChannel();
                 if (workerRef.current) workerRef.current.terminate();
                 authListener?.subscription?.unsubscribe();
                 if (typeof window !== 'undefined') {
                     window.removeEventListener('cdi-erp-synced', handleErpSyncEvent);
                     window.removeEventListener('cdi-force-sync', handleForceSyncEvent);
+                    window.removeEventListener('pageshow', handlePageShow);
+                    window.removeEventListener('pagehide', handlePageHide);
                     document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
                 }
             };

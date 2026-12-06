@@ -6,6 +6,27 @@ import { AREAS } from '../../utils/constants';
 import { WindowControls, MinimizedWindowDock } from '../ui/WindowControls';
 import CDILogo from '../ui/CDILogo';
 
+// Reloj aislado para que cada segundo NO re-renderice la tabla entera de pedidos del Monitor TV
+const TVLiveClock = React.memo(() => {
+    const [currentTime, setCurrentTime] = useState(() => new Date());
+
+    useEffect(() => {
+        const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+        return () => clearInterval(timer);
+    }, []);
+
+    return (
+        <div className="text-right flex flex-col items-end whitespace-nowrap">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider">
+                {currentTime.toLocaleDateString('es-CO', { weekday: 'short', day: '2-digit', month: 'short' }).replace('.','')}
+            </span>
+            <span className="text-xl lg:text-2xl font-bold text-slate-900 dark:text-white tracking-tight tabular-nums leading-tight">
+                {currentTime.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}
+            </span>
+        </div>
+    );
+});
+
 const TVMonitorBoard = ({ allOrders = [], coordinationAlerts = [], onClose }) => {
     const { supervisorProfile } = useAppContext();
     
@@ -13,29 +34,40 @@ const TVMonitorBoard = ({ allOrders = [], coordinationAlerts = [], onClose }) =>
     const initialArea = supervisorProfile?.area && AREAS.includes(supervisorProfile.area) ? supervisorProfile.area : 'Diseño';
     const [selectedArea, setSelectedArea] = useState(initialArea);
     
-    // Estado para el reloj y rotación
-    const [currentTime, setCurrentTime] = useState(new Date());
+    // Estado para rotación y ventana
     const [currentPage, setCurrentPage] = useState(0);
     const [isMaximized, setIsMaximized] = useState(true);
     const [isMinimized, setIsMinimized] = useState(false);
     const ITEMS_PER_PAGE = 10; // Ajustable según altura de la pantalla de TV
     const ROTATION_INTERVAL = 5000; // 5 segundos
 
-    // Reloj y Bloqueo de Scroll Principal (se libera al minimizar para trabajar en el fondo)
+    // Bloqueo de Scroll Principal (se libera al minimizar para trabajar en el fondo)
     useEffect(() => {
         document.body.style.overflow = isMinimized ? '' : 'hidden';
-        const timer = setInterval(() => setCurrentTime(new Date()), 1000);
         return () => {
-            clearInterval(timer);
             document.body.style.overflow = '';
         };
     }, [isMinimized]);
 
-    // Cálculo de Eficiencia y Procesamiento de Pedidos
+    // Cálculo de Eficiencia y Procesamiento de Pedidos (suspendido si está minimizado)
     const { processedOrders, metrics } = useMemo(() => {
+        if (isMinimized) {
+            return {
+                processedOrders: [],
+                metrics: { calidad: 100, entrega: 100, total: 0 }
+            };
+        }
+
+        const alertsMap = new Map();
+        (coordinationAlerts || []).forEach(a => {
+            const k = String(a?.pedidoNum || '').trim().toUpperCase();
+            if (k && !alertsMap.has(k)) alertsMap.set(k, a);
+        });
+
         let totalEntradas = 0;
         let totalSalidas = 0;
         let totalRechazosHaciaAqui = 0;
+        const areaUpper = selectedArea.toUpperCase();
 
         // Calculamos métricas globales de la sección basándonos en todos los historiales de todos los pedidos
         allOrders.forEach(o => {
@@ -44,32 +76,20 @@ const TVMonitorBoard = ({ allOrders = [], coordinationAlerts = [], onClose }) =>
                 const action = h.accion ? h.accion.toUpperCase() : '';
                 
                 // Entradas a esta área
-                if (action.includes(`A ${selectedArea.toUpperCase()}`) || 
-                    action.includes(`EN ${selectedArea.toUpperCase()}`) || 
-                    action.includes(`HACIA ${selectedArea.toUpperCase()}`)) {
+                if (action.includes(`A ${areaUpper}`) || 
+                    action.includes(`EN ${areaUpper}`) || 
+                    action.includes(`HACIA ${areaUpper}`)) {
                     
                     if (action.includes('RECHAZO DE')) {
-                        // Un producto fue rechazado de un área posterior y regresado aquí
                         totalRechazosHaciaAqui++;
-                        totalEntradas++; // También cuenta como entrada
+                        totalEntradas++;
                     } else if (action.includes('ENTREGA A') || action.includes('BIFURCACIÓN') || action.includes('INGRESO')) {
                         totalEntradas++;
                     }
                 }
-                
-                // Salidas de esta área (Entregas hacia otra área)
-                if (action.includes('ENTREGA A') || action.includes('BIFURCACIÓN')) {
-                    // Si el área que entrega somos nosotros (h.entrega = "S/N", etc., pero más seguro buscar si el pedido estaba aquí antes)
-                    // Una forma más simple: buscar si la acción de salida proviene de nuestro supervisor o si simplemente estamos filtrando por entregas generales.
-                    // Para simplificar: busquemos cuántas veces un pedido que está/estuvo en esta área registra una entrega a la siguiente.
-                    // Dado que el historial mezcla todo, una aproximación es: 
-                    // Si la "área actual" en ese momento del historial era esta. No tenemos eso en el historial crudo.
-                    // Asumiremos totalSalidas = Entregas realizadas por usuarios de nuestra área (si tuviéramos esa data).
-                }
             });
             
-            // Aproximación alternativa para Salidas: Pedidos que pasaron por esta área y ya no están en ella.
-            const llegoAEstar = o.historial.some(h => h.accion && h.accion.toUpperCase().includes(selectedArea.toUpperCase()));
+            const llegoAEstar = o.historial.some(h => h.accion && h.accion.toUpperCase().includes(areaUpper));
             if (llegoAEstar && o.areaActual !== selectedArea) {
                 totalSalidas++;
             }
@@ -86,23 +106,23 @@ const TVMonitorBoard = ({ allOrders = [], coordinationAlerts = [], onClose }) =>
 
         // Filtrar pedidos actualmente activos en esta sección
         const activeOrders = allOrders.filter(o => o.areaActual === selectedArea && o.estadoGlobal !== 'Entregado');
+        const nowMs = Date.now();
 
         const enrichedOrders = activeOrders.map(o => {
-            const alertMatch = coordinationAlerts?.find(a => (a?.pedidoNum || "").toUpperCase() === (o.pedidoNum || "").toUpperCase());
+            const alertMatch = alertsMap.get(String(o.pedidoNum || "").trim().toUpperCase());
             const effectiveDate = alertMatch?.fechaEntrega;
             const daysLeft = getDaysLeft(effectiveDate);
             let trafficColor = 'green';
             if (daysLeft !== null) {
                 if (daysLeft <= 2) trafficColor = 'red';
                 else if (daysLeft >= 3 && daysLeft <= 4) trafficColor = 'yellow';
-                else trafficColor = 'green'; // >= 5
+                else trafficColor = 'green';
             }
 
             // Encontrar cuándo ingresó a esta área
             let fechaIngreso = null;
             if (o.historial && o.historial.length > 0) {
-                const areaUpper = selectedArea.toUpperCase();
-                const historySorted = [...o.historial].sort((a, b) => new Date(b.fecha) - new Date(a.fecha)); // Más reciente primero
+                const historySorted = [...o.historial].sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
                 const lastEntryEvent = historySorted.find(h => {
                     const acc = h.accion?.toUpperCase() || '';
                     return (acc.includes('ENTREGA A') || acc.includes('INGRESO') || acc.includes('BIFURCACIÓN') || acc.includes('RECHAZO DE')) && acc.includes(areaUpper);
@@ -111,7 +131,6 @@ const TVMonitorBoard = ({ allOrders = [], coordinationAlerts = [], onClose }) =>
                 if (lastEntryEvent) {
                     fechaIngreso = new Date(lastEntryEvent.fecha);
                 } else {
-                    // Fallback a fechaCreacion si no hay evento claro
                     fechaIngreso = o.fechaCreacion ? new Date(o.fechaCreacion) : new Date();
                 }
             } else {
@@ -123,7 +142,7 @@ const TVMonitorBoard = ({ allOrders = [], coordinationAlerts = [], onClose }) =>
                 daysLeft,
                 trafficColor,
                 fechaIngreso,
-                timeInAreaMs: new Date() - fechaIngreso
+                timeInAreaMs: nowMs - fechaIngreso.getTime()
             };
         });
 
@@ -147,12 +166,13 @@ const TVMonitorBoard = ({ allOrders = [], coordinationAlerts = [], onClose }) =>
                 total: activeOrders.length
             }
         };
-    }, [allOrders, selectedArea, coordinationAlerts]);
+    }, [allOrders, selectedArea, coordinationAlerts, isMinimized]);
 
-    // Rotación automática (Paginación)
+    // Rotación automática (Paginación) — suspendida cuando está minimizado
     const totalPages = Math.ceil(processedOrders.length / ITEMS_PER_PAGE) || 1;
     
     useEffect(() => {
+        if (isMinimized) return;
         if (totalPages <= 1) {
             setCurrentPage(0);
             return;
@@ -166,7 +186,7 @@ const TVMonitorBoard = ({ allOrders = [], coordinationAlerts = [], onClose }) =>
         }, ROTATION_INTERVAL);
         
         return () => clearInterval(rotationTimer);
-    }, [totalPages, processedOrders.length]);
+    }, [totalPages, processedOrders.length, isMinimized]);
 
     // Cortar los items de la página actual
     const currentItems = processedOrders.slice(currentPage * ITEMS_PER_PAGE, (currentPage + 1) * ITEMS_PER_PAGE);
@@ -180,88 +200,97 @@ const TVMonitorBoard = ({ allOrders = [], coordinationAlerts = [], onClose }) =>
         return `${Math.floor(ms / (1000 * 60))} m`;
     };
 
+    if (isMinimized) {
+        return (
+            <MinimizedWindowDock
+                isMinimized={true}
+                title={`Monitor TV • ${selectedArea}`}
+                subtitle="Monitor de planta en segundo plano"
+                icon={Monitor}
+                accentClass="bg-[#1E293B] text-[#D4AF37]"
+                onRestore={() => setIsMinimized(false)}
+                onClose={onClose}
+            />
+        );
+    }
+
     return (
         <>
-        <MinimizedWindowDock
-            isMinimized={isMinimized}
-            title={`Monitor TV • ${selectedArea}`}
-            subtitle={`${metrics.total} en cola • Rotación activa`}
-            icon={Monitor}
-            accentClass="bg-blue-600 text-white"
-            onRestore={() => setIsMinimized(false)}
-            onClose={onClose}
-        />
-        <div className={`${isMinimized ? 'hidden' : 'fixed inset-0 bg-black/75 backdrop-blur-sm z-[200] flex items-center justify-center animate-in fade-in duration-300 font-sans'} ${isMaximized ? 'p-0' : 'p-2 md:p-4'}`}>
-            <div className={`theme-bg-main theme-text-main flex flex-col overflow-hidden border theme-border transition-all duration-200 ${isMaximized ? 'w-screen h-screen rounded-none' : 'w-[90vw] h-[85vh] rounded-2xl shadow-2xl'}`}>
-            {/* Cabecera Tipo Aeropuerto */}
-            <div className="theme-bg-card border-b-2 border-[var(--color-primary)] p-4 md:p-6 flex justify-between items-center shrink-0 shadow-2xl relative">
+        <div className={`fixed inset-0 bg-slate-900/75 z-[200] flex items-center justify-center animate-in fade-in duration-200 font-sans ${isMaximized ? 'p-0' : 'p-2 md:p-4'}`}>
+            <div className={`bg-[#F4F5F7] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex flex-col overflow-hidden border border-slate-200 dark:border-slate-800 ${isMaximized ? 'w-screen h-screen rounded-none' : 'w-[90vw] h-[85vh] rounded-2xl shadow-xl'}`}>
+            {/* Cabecera Proporcional del Monitor de Planta (Sin colisiones ni desbordes en 1366px / 1920px) */}
+            <header className="bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 px-5 py-3 w-full overflow-hidden shrink-0 shadow-xs">
                 
-                {/* Lado Izquierdo: Título y Área */}
-                <div className="flex items-center gap-6">
-                    <div className="flex-shrink-0 flex items-center justify-center transition-transform hover:scale-105 duration-500 p-1">
-                        <CDILogo heightClass="h-12 md:h-16" />
-                    </div>
-                    <div>
-                        <h1 className="text-xl md:text-2xl font-bold theme-text-main tracking-widest uppercase flex items-center gap-2">
-                            <PlaneTakeoff size="1em" /> Monitor de Planta
-                        </h1>
-                        <div className="flex items-center gap-4 mt-1">
-                            <h2 className="text-4xl md:text-5xl font-black theme-text-main uppercase tracking-tighter drop-shadow-md">
-                                {selectedArea}
-                            </h2>
-                            {supervisorProfile?.area === 'Administrador / Todos' && (
-                                <select 
-                                    className="theme-bg-input theme-border theme-text-main p-2 rounded-xl text-sm font-bold outline-none cursor-pointer"
-                                    value={selectedArea}
-                                    onChange={(e) => { setSelectedArea(e.target.value); setCurrentPage(0); }}
-                                >
-                                    {AREAS.map(a => <option key={a} value={a}>{a}</option>)}
-                                </select>
-                            )}
+                {/* Bloque Izquierdo: Identidad + Área + Selector de Área integrado en flujo */}
+                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                    <CDILogo heightClass="h-11 w-auto" className="shrink-0" />
+                    <div className="h-8 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block shrink-0" />
+                    <div className="min-w-0">
+                        <div className="text-[11px] font-semibold tracking-wider text-slate-500 dark:text-slate-400 uppercase flex items-center gap-1.5 whitespace-nowrap">
+                            <PlaneTakeoff size={13} className="text-[#2E435B] dark:text-[#D4AF37] shrink-0" />
+                            <span>MONITOR DE PLANTA</span>
                         </div>
+                        <h2
+                            className="text-xl lg:text-2xl font-bold text-slate-900 dark:text-white uppercase tracking-tight whitespace-nowrap truncate"
+                            title={selectedArea}
+                        >
+                            {selectedArea}
+                        </h2>
                     </div>
+
+                    {supervisorProfile?.area === 'Administrador / Todos' && (
+                        <select 
+                            className="shrink-0 w-48 ml-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-3 py-2 rounded-lg text-xs font-semibold outline-none focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/30 cursor-pointer truncate"
+                            value={selectedArea}
+                            onChange={(e) => { setSelectedArea(e.target.value); setCurrentPage(0); }}
+                            title="Cambiar área del Monitor de Planta"
+                        >
+                            {AREAS.map(a => <option key={a} value={a}>{a}</option>)}
+                        </select>
+                    )}
                 </div>
 
-                {/* Centro: Métricas de Eficiencia */}
-                <div className="hidden lg:flex items-center gap-6 theme-bg-base px-8 py-3 rounded-2xl border theme-border">
-                    <div className="flex flex-col items-center">
-                        <span className="text-sm md:text-base theme-text-muted font-black tracking-widest uppercase flex items-center gap-1"><Package size="1em"/> En Cola</span>
-                        <span className="text-2xl md:text-3xl font-black theme-text-main">{metrics.total}</span>
+                {/* Bloque Central: Tarjeta Compacta de KPIs con divide-x, whitespace-nowrap y tabular-nums */}
+                <div className="hidden lg:flex items-center divide-x divide-slate-200 dark:divide-slate-800 bg-slate-50 dark:bg-slate-900/80 rounded-xl border border-slate-200 dark:border-slate-800 py-1.5 shrink-0">
+                    <div className="px-3.5 xl:px-4 flex flex-col items-center justify-center whitespace-nowrap">
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold tracking-wider uppercase flex items-center gap-1">
+                            <Package size={12} className="shrink-0" /> En cola
+                        </span>
+                        <span className="text-base lg:text-xl font-bold tabular-nums text-slate-900 dark:text-white leading-tight mt-0.5">
+                            {metrics.total}
+                        </span>
                     </div>
-                    <div className="w-px h-10 bg-black/10 dark:bg-[var(--color-surface)]/10"></div>
-                    <div className="flex flex-col items-center">
-                        <span className="text-sm md:text-base theme-text-muted font-black tracking-widest uppercase flex items-center gap-1"><TrendingUp size="1em"/> Eficiencia Entrega</span>
-                        <span className={`text-2xl md:text-3xl font-black ${metrics.entrega >= 80 ? 'text-emerald-600 dark:text-emerald-400' : metrics.entrega >= 50 ? 'text-yellow-600 dark:text-yellow-400' : 'text-red-600 dark:text-red-400'}`}>
+                    <div className="px-3.5 xl:px-4 flex flex-col items-center justify-center whitespace-nowrap">
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold tracking-wider uppercase flex items-center gap-1">
+                            <TrendingUp size={12} className="shrink-0" /> Eficiencia entrega
+                        </span>
+                        <span className="text-base lg:text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400 leading-tight mt-0.5">
                             {metrics.entrega}%
                         </span>
                     </div>
-                    <div className="w-px h-10 bg-black/10 dark:bg-[var(--color-surface)]/10"></div>
-                    <div className="flex flex-col items-center">
-                        <span className="text-sm md:text-base theme-text-muted font-black tracking-widest uppercase flex items-center gap-1"><CheckCircle size="1em"/> Calidad (Sin Rechazos)</span>
-                        <span className={`text-2xl md:text-3xl font-black ${metrics.calidad >= 90 ? 'text-blue-600 dark:text-blue-400' : metrics.calidad >= 70 ? 'text-yellow-600 dark:text-yellow-400' : 'text-red-600 dark:text-red-400'}`}>
+                    <div className="px-3.5 xl:px-4 flex flex-col items-center justify-center whitespace-nowrap">
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold tracking-wider uppercase flex items-center gap-1">
+                            <CheckCircle size={12} className="shrink-0" /> Calidad (sin rechazos)
+                        </span>
+                        <span className="text-base lg:text-xl font-bold tabular-nums text-[#2E435B] dark:text-[#D4AF37] leading-tight mt-0.5">
                             {metrics.calidad}%
                         </span>
                     </div>
                 </div>
 
-                {/* Lado Derecho: Reloj y Controles de Ventana */}
-                <div className="flex items-center gap-4 md:gap-6">
-                    <div className="text-right flex flex-col items-end">
-                        <span className="text-sm md:text-base theme-text-main font-bold uppercase tracking-widest">
-                            {currentTime.toLocaleDateString('es-CO', { weekday: 'short', day: '2-digit', month: 'short' }).replace('.','')}
-                        </span>
-                        <span className="text-3xl md:text-5xl font-black theme-text-main tracking-tighter tabular-nums drop-shadow-sm">
-                            {currentTime.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}
-                        </span>
+                {/* Bloque Derecho: Reloj + Controles de Ventana con shrink-0 (nunca se recortan) */}
+                <div className="flex items-center gap-3 lg:gap-4 shrink-0">
+                    <TVLiveClock />
+                    <div className="shrink-0">
+                        <WindowControls
+                            isMaximized={isMaximized}
+                            onToggleMaximize={() => setIsMaximized(prev => !prev)}
+                            onMinimize={() => setIsMinimized(true)}
+                            onClose={onClose}
+                        />
                     </div>
-                    <WindowControls
-                        isMaximized={isMaximized}
-                        onToggleMaximize={() => setIsMaximized(prev => !prev)}
-                        onMinimize={() => setIsMinimized(true)}
-                        onClose={onClose}
-                    />
                 </div>
-            </div>
+            </header>
 
             {/* Contenedor desplazable para la tabla entera (Cabecera + Cuerpo) */}
             <div className="flex-1 overflow-x-auto overflow-y-hidden flex flex-col custom-scrollbar">
@@ -319,8 +348,8 @@ const TVMonitorBoard = ({ allOrders = [], coordinationAlerts = [], onClose }) =>
                                 <div key={o.id} style={{ color: textColor }} className={`flex-1 grid grid-cols-[60px_60px_120px_minmax(150px,1fr)_120px_minmax(200px,2fr)_150px_150px_130px] gap-4 px-6 border-b theme-border items-center transition-all ${rowBgClass}`}>
                                     {/* Semáforo Visual */}
                                     <div className="flex justify-center items-center">
-                                        <div className={`w-6 h-6 md:w-8 md:h-8 rounded-full shadow-md flex items-center justify-center
-                                            ${isRed ? 'bg-red-500 animate-pulse' : 
+                                        <div className={`w-6 h-6 md:w-8 md:h-8 rounded-full shadow-sm flex items-center justify-center
+                                            ${isRed ? 'bg-red-500' : 
                                               isYellow ? 'bg-yellow-500' : 
                                               'bg-emerald-500'}
                                         `}>

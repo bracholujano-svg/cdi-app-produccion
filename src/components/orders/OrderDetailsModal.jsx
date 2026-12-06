@@ -121,7 +121,7 @@ const OrderDetailsModal = ({
 
   return (
       
-        <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-[2px] z-[100] flex items-center justify-end p-0 sm:p-2">
+        <div className="fixed inset-0 bg-slate-900/75 z-[100] flex items-center justify-end p-0 sm:p-2">
           <div className="bg-white dark:bg-[#111827] w-full h-full sm:h-[95vh] max-w-[680px] sm:w-[600px] md:w-[660px] sm:rounded-2xl overflow-hidden flex flex-col shadow-xl border border-slate-200 dark:border-slate-800 animate-in slide-in-from-right duration-300">
             <div className="px-5 py-4 bg-[#1E293B] text-white border-b border-[#D4AF37]/30 flex justify-between items-center shrink-0">
               <div className="flex items-center gap-3.5 min-w-0 pr-4">
@@ -329,7 +329,7 @@ const OrderDetailsModal = ({
                   }}
                   className={`w-full p-3.5 rounded-2xl flex flex-col gap-1.5 text-left font-black text-xs sm:text-sm uppercase transition-all shadow-sm border cursor-pointer ${
                     prodMatInfo.status === 'SIN_STOCK'
-                      ? 'animate-bg-pulse-red bg-red-500/15 text-red-900 dark:text-red-400 border-red-500/40 hover:bg-red-500/25'
+                      ? 'bg-red-500/15 text-red-900 dark:text-red-400 border-red-500/40 hover:bg-red-500/25'
                       : prodMatInfo.status === 'PENDIENTE_ENTREGA'
                       ? 'bg-amber-500/15 text-amber-900 dark:text-amber-400 border-amber-500/40 hover:bg-amber-500/25'
                       : 'bg-emerald-500/15 text-emerald-900 dark:text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/25'
@@ -937,7 +937,7 @@ const OrderDetailsModal = ({
                                     );
                                 } else if (isPendingReception) {
                                     statusBadge = (
-                                        <span className="text-sm font-black px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 uppercase flex items-center gap-1 animate-pulse">
+                                        <span className="text-sm font-black px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 uppercase flex items-center gap-1">
                                             ⏳ Pendiente Recepción
                                         </span>
                                     );

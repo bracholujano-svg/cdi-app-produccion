@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Truck, CheckCircle2, Search, Calendar, User, Package, FileText, ArrowRight, Layers, Table, Grid, Printer } from 'lucide-react';
 import OrderCard from '../orders/OrderCard';
 import { LABEL_PAGE_PRESETS, printDispatchLabelsOrSheet } from '../../utils/colorQrHelper';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
-export default function DispatchHistoryTable({
+function DispatchHistoryTable({
   filteredOrders = [],
   groupedArray = [],
   paginatedGroups = [],
@@ -12,11 +13,22 @@ export default function DispatchHistoryTable({
   currentPage = 1,
   setCurrentPage,
   onSelectGroup,
-  onSelectOrder
+  onSelectOrder,
+  ordersByPedidoMap,
+  viewFilter = 'DESPACHADOS',
+  areaFilter = 'Todas',
+  inventoryReservations,
+  onOpenMaterialsAlert
 }) {
   const [displayMode, setDisplayMode] = useState('table'); // 'table' | 'grid'
   const [tableSearch, setTableSearch] = useState('');
+  const debouncedTableSearch = useDebouncedValue(tableSearch, 250);
+  const [visibleTableRows, setVisibleTableRows] = useState(30);
   const [selectedPaperPreset, setSelectedPaperPreset] = useState('100x80');
+
+  useEffect(() => {
+    setVisibleTableRows(30);
+  }, [debouncedTableSearch, filteredOrders.length]);
 
   const handlePrintFromHistory = (itemsToPrint, mode = 'ETIQUETAS_DESPACHO') => {
     const list = Array.isArray(itemsToPrint) ? itemsToPrint : [itemsToPrint];
@@ -53,25 +65,35 @@ export default function DispatchHistoryTable({
     );
   };
 
-  // Total de unidades despachadas
-  const totalUnidades = filteredOrders.reduce((sum, o) => sum + (parseInt(o.cantidad) || 1), 0);
+  // Total de unidades despachadas (memorizado)
+  const totalUnidades = useMemo(
+    () => filteredOrders.reduce((sum, o) => sum + (parseInt(o.cantidad) || 1), 0),
+    [filteredOrders]
+  );
 
-  // Filtrado de la tabla histórica
-  const searchLower = tableSearch.toLowerCase().trim();
-  const tableRows = filteredOrders.filter(o => {
-    if (!searchLower) return true;
-    const log = o.datos_logistica || {};
-    return (
-      (o.pedidoNum || '').toLowerCase().includes(searchLower) ||
-      (o.cliente || '').toLowerCase().includes(searchLower) ||
-      (o.codArticulo || '').toLowerCase().includes(searchLower) ||
-      (o.nombre || '').toLowerCase().includes(searchLower) ||
-      (log.nombreChofer || '').toLowerCase().includes(searchLower) ||
-      (log.placaMarca || '').toLowerCase().includes(searchLower) ||
-      (log.guiaRemesa || '').toLowerCase().includes(searchLower) ||
-      (log.empresaTransporte || '').toLowerCase().includes(searchLower)
-    );
-  });
+  // Filtrado de la tabla histórica con debounce y memoización
+  const tableRows = useMemo(() => {
+    const searchLower = debouncedTableSearch.toLowerCase().trim();
+    if (!searchLower) return filteredOrders;
+    return filteredOrders.filter(o => {
+      const log = o.datos_logistica || {};
+      return (
+        (o.pedidoNum || '').toLowerCase().includes(searchLower) ||
+        (o.cliente || '').toLowerCase().includes(searchLower) ||
+        (o.codArticulo || '').toLowerCase().includes(searchLower) ||
+        (o.nombre || '').toLowerCase().includes(searchLower) ||
+        (log.nombreChofer || '').toLowerCase().includes(searchLower) ||
+        (log.placaMarca || '').toLowerCase().includes(searchLower) ||
+        (log.guiaRemesa || '').toLowerCase().includes(searchLower) ||
+        (log.empresaTransporte || '').toLowerCase().includes(searchLower)
+      );
+    });
+  }, [filteredOrders, debouncedTableSearch]);
+
+  const renderedTableRows = useMemo(
+    () => tableRows.slice(0, visibleTableRows),
+    [tableRows, visibleTableRows]
+  );
 
   return (
     <main className="w-full px-4 md:px-8 p-4 md:p-6 min-h-screen flex flex-col space-y-4">
@@ -199,7 +221,7 @@ export default function DispatchHistoryTable({
             </div>
 
             <span className="text-xs theme-text-muted font-bold ml-auto">
-              Mostrando {tableRows.length} de {filteredOrders.length} ítems
+              Mostrando {renderedTableRows.length} de {tableRows.length} ítems
             </span>
           </div>
 
@@ -221,7 +243,7 @@ export default function DispatchHistoryTable({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--color-border)]">
-                {tableRows.map((o) => {
+                {renderedTableRows.map((o) => {
                   const log = o.datos_logistica || {};
                   const fechaDespachoStr = o.fechaDespacho 
                     ? new Date(o.fechaDespacho).toLocaleDateString() 
@@ -339,6 +361,20 @@ export default function DispatchHistoryTable({
                   );
                 })}
 
+                {tableRows.length > visibleTableRows && (
+                  <tr>
+                    <td colSpan={10} className="p-4 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleTableRows((prev) => prev + 30)}
+                        className="px-5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                      >
+                        Cargar más registros ({tableRows.length - visibleTableRows} restantes)
+                      </button>
+                    </td>
+                  </tr>
+                )}
+
                 {tableRows.length === 0 && (
                   <tr>
                     <td colSpan={10} className="p-12 text-center theme-text-muted">
@@ -357,9 +393,22 @@ export default function DispatchHistoryTable({
         /* VISTA 2: CUADRÍCULA DE TARJETAS (ORDER CARDS) */
         <div className="space-y-4">
           <div className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 ${gridColsClass} gap-4 md:gap-5 content-start`}>
-            {paginatedGroups.map(group => (
-              <OrderCard key={group.pedidoNum} group={group} />
-            ))}
+            {paginatedGroups.map(group => {
+              const pKey = String(group.pedidoNum || 'S/N').trim();
+              const allOrderProducts = ordersByPedidoMap?.get(pKey) || group.products || [];
+              return (
+                <OrderCard
+                  key={group.pedidoNum}
+                  group={group}
+                  allOrderProducts={allOrderProducts}
+                  viewFilter={viewFilter}
+                  areaFilter={areaFilter}
+                  inventoryReservations={inventoryReservations}
+                  onOpenGroup={onSelectGroup}
+                  onOpenMaterialsAlert={onOpenMaterialsAlert}
+                />
+              );
+            })}
             {groupedArray.length === 0 && (
               <div className="col-span-full text-center py-20 theme-text-muted">
                 <Truck size={48} className="mx-auto mb-4 opacity-20" />
@@ -394,3 +443,5 @@ export default function DispatchHistoryTable({
     </main>
   );
 }
+
+export default React.memo(DispatchHistoryTable);

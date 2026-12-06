@@ -100,7 +100,7 @@ export const MinimizedWindowDock = ({
   if (!isMinimized || !dockNode) return null;
 
   return createPortal(
-    <div className="pointer-events-auto flex items-center gap-2.5 bg-slate-900/95 dark:bg-slate-900 text-white pl-3 pr-2 py-2 rounded-2xl shadow-2xl border-2 border-indigo-500/60 backdrop-blur-md animate-in slide-in-from-bottom-3 duration-200">
+    <div className="pointer-events-auto flex items-center gap-2.5 bg-slate-900 text-white pl-3 pr-2 py-2 rounded-2xl shadow-lg border-2 border-indigo-500/60 animate-in slide-in-from-bottom-3 duration-150">
       <button
         type="button"
         onClick={onRestore}
