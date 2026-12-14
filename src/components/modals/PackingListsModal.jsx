@@ -200,6 +200,8 @@ const PackingListsModal = () => {
 
   // Vista principal del módulo: 'ACTIVAS' (Mesa de Empaque) vs 'HISTORIAL' (Listas Creadas y Terminadas)
   const [mainViewTab, setMainViewTab] = useState('ACTIVAS');
+  // Etapa activa dentro del pedido seleccionado: 'ETAPA_1' | 'ETAPA_2' | 'ETAPA_3' | 'TODAS'
+  const [activeStageTab, setActiveStageTab] = useState('ETAPA_1');
 
   // Pestaña activa de lista de empaque (solo listas activas por defecto)
   const [activeListId, setActiveListId] = useState(() => {
@@ -281,6 +283,15 @@ const PackingListsModal = () => {
     if (foundActive) return foundActive;
     return activeWorkingLists[0] || null;
   }, [packingLists, activeListId, activeWorkingLists, consultingClosedListId]);
+
+  useEffect(() => {
+    if (!activePackingList?.id) return;
+    if (activePackingList.estadoLista === 'TERMINADA') {
+      setActiveStageTab('ETAPA_3');
+    } else {
+      setActiveStageTab('ETAPA_1');
+    }
+  }, [activePackingList?.id, activePackingList?.estadoLista]);
 
   // Si se abre PackingListsModal desde el Lector QR con un pedido y/o bulto escaneado, seleccionarlo automáticamente
   useEffect(() => {
@@ -2298,93 +2309,25 @@ const PackingListsModal = () => {
               : 'w-[90vw] h-[85vh] rounded-2xl shadow-xl'
           }`}
         >
-          {/* CABECERA PRINCIPAL: CONTROLES DE VENTANA FIJOS EN LA ESQUINA SUPERIOR DERECHA DE LA VENTANA */}
-          <div className="bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-4 md:px-6 py-3.5 flex flex-col gap-3 shrink-0">
-            {/* FILA SUPERIOR: TÍTULO A LA IZQUIERDA + PESTAÑAS Y CONTROLES DE VENTANA EN ESQUINA SUPERIOR DERECHA */}
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <CDILogo heightClass="h-11 w-auto" />
-                <div className="h-7 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block shrink-0" />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <h2 className="text-lg md:text-xl font-bold uppercase tracking-tight text-slate-900 dark:text-slate-100">
-                      Lista de Empaque y Fraccionamiento de Bultos / QR
-                    </h2>
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]">
-                      Trazabilidad + QR
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-                    Organiza bultos en EMPAQUE, divide productos grandes en subpaquetes o cantidades en lotes y consulta el historial.
-                  </p>
-                </div>
+          {/* CABECERA PRINCIPAL COMPACTA EN UNA SOLA FRANJA */}
+          <div className="bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-4 py-2.5 flex items-center justify-between gap-2.5 flex-wrap shrink-0">
+            {/* IZQUIERDA: LOGO + TÍTULO COMPACTO + BUSCADOR Y BOTÓN AGREGAR PEDIDO */}
+            <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <CDILogo heightClass="h-7 w-auto" />
+                <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block shrink-0" />
+                <h2 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                  Lista de Empaque
+                </h2>
+                <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60">
+                  QR
+                </span>
               </div>
 
-              {/* ESQUINA SUPERIOR DERECHA DE LA VENTANA: SELECTOR DE VISTA + BARRA DE MINIMIZAR / AMPLIAR / CERRAR */}
-              <div className="flex items-center gap-3 shrink-0">
-                <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConsultingClosedListId(null);
-                      setMainViewTab('ACTIVAS');
-                    }}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold uppercase tabular-nums flex items-center gap-1.5 transition-all cursor-pointer ${
-                      mainViewTab === 'ACTIVAS'
-                        ? 'bg-[#1E293B] text-white shadow-2xs'
-                        : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    <Package size={15} />
-                    <span>Mesa de Empaque ({activeWorkingLists.length})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConsultingClosedListId(null);
-                      setMainViewTab('HISTORIAL');
-                    }}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold uppercase tabular-nums flex items-center gap-1.5 transition-all cursor-pointer ${
-                      mainViewTab === 'HISTORIAL'
-                        ? 'bg-[#1E293B] text-white shadow-2xs'
-                        : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    <History size={15} />
-                    <span>Historial ({(packingLists || []).length})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (typeof window !== 'undefined') {
-                        window.dispatchEvent(new CustomEvent('cdi-force-sync'));
-                      }
-                    }}
-                    title="Sincronizar ahora mismo con todos los equipos de la planta"
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold uppercase flex items-center gap-1.5 bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] hover:bg-emerald-100 transition-all cursor-pointer"
-                  >
-                    <RotateCcw size={14} />
-                    <span className="hidden lg:inline">En Vivo</span>
-                  </button>
-                </div>
-
-                <WindowControls
-                  isMaximized={isMaximized}
-                  onToggleMaximize={() => setIsMaximized((prev) => !prev)}
-                  onMinimize={() => setIsMinimized(true)}
-                  onClose={() => setShowPackingListsModal(false)}
-                />
-              </div>
-            </div>
-
-            {/* FILA INFERIOR DE CABECERA: BUSCADOR DE PEDIDOS EN EMPAQUE */}
-            <div className="flex items-center justify-between gap-2.5 flex-wrap">
-              <div className="flex items-center gap-2.5 relative">
+              <div className="flex items-center gap-1.5 relative">
                 <div className="relative">
-                  <div className="flex items-center bg-[var(--color-base)] border-2 border-amber-500/80 rounded-xl px-3.5 py-2 focus-within:border-amber-400">
-                    <Search size={18} className="text-amber-600 dark:text-amber-400 mr-2 shrink-0" />
+                  <div className="flex items-center h-8 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 focus-within:border-[#2E435B] focus-within:ring-2 focus-within:ring-[#D4AF37]/25 transition-colors">
+                    <Search size={14} className="text-slate-400 mr-1.5 shrink-0" />
                     <input
                       type="text"
                       value={searchPedidoInput}
@@ -2398,38 +2341,39 @@ const PackingListsModal = () => {
                           handleCreateOrOpenPackingList(searchPedidoInput);
                         }
                       }}
-                      placeholder="Pedido en Empaque (ej. 63577)..."
-                      className="bg-transparent text-sm md:text-base font-bold theme-text-main placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none w-48 md:w-60"
+                      placeholder="Buscar pedido en empaque..."
+                      className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none w-36 sm:w-48 tabular-nums"
                     />
                     {searchPedidoInput && (
                       <button
                         type="button"
                         onClick={() => setSearchPedidoInput('')}
-                        className="theme-text-main hover:text-red-500 ml-1"
+                        className="text-slate-400 hover:text-rose-500 ml-1 cursor-pointer"
+                        title="Limpiar búsqueda"
                       >
-                        <X size={16} />
+                        <X size={13} />
                       </button>
                     )}
                   </div>
 
                   {showNewListDropdown && (
-                    <div className="absolute left-0 mt-2 w-88 md:w-[420px] max-h-96 overflow-y-auto bg-[var(--color-surface)] border-2 border-amber-500 rounded-2xl shadow-2xl z-50 p-3">
-                      <div className="flex items-center justify-between px-2 py-1.5 border-b border-[var(--color-border)] mb-2">
-                        <span className="text-xs font-black uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                          Pedidos con productos en Área EMPAQUE ({filteredOrderSuggestions.length})
+                    <div className="absolute left-0 mt-1.5 w-80 sm:w-96 max-h-80 overflow-y-auto bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 p-2 custom-scrollbar">
+                      <div className="flex items-center justify-between px-2 py-1.5 border-b border-slate-100 dark:border-slate-800 mb-1.5">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                          Pedidos en área Empaque ({filteredOrderSuggestions.length})
                         </span>
                         <button
                           type="button"
                           onClick={() => setShowNewListDropdown(false)}
-                          className="text-xs md:text-sm font-black px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 theme-text-main hover:bg-red-500 hover:text-white"
+                          className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
                         >
                           Cerrar
                         </button>
                       </div>
 
                       {filteredOrderSuggestions.length === 0 ? (
-                        <div className="p-4 text-sm font-bold theme-text-main text-center">
-                          No hay pedidos con productos actualmente en el área de <strong>EMPAQUE</strong>.
+                        <div className="p-3 text-xs text-slate-500 dark:text-slate-400 text-center">
+                          No hay pedidos con productos actualmente en el área de Empaque.
                         </div>
                       ) : (
                         filteredOrderSuggestions.map((sug) => {
@@ -2443,22 +2387,28 @@ const PackingListsModal = () => {
                               onClick={() =>
                                 handleCreateOrOpenPackingList(sug.pedidoNum, sug.cliente)
                               }
-                              className="w-full text-left px-3.5 py-2.5 rounded-xl hover:bg-amber-500/15 transition-colors flex items-center justify-between gap-2 border-b border-[var(--color-border)]/60 last:border-b-0"
+                              className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/60 last:border-b-0 cursor-pointer"
                             >
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="font-black text-base text-amber-700 dark:text-amber-400">
+                                  <span className="font-semibold text-xs text-slate-900 dark:text-slate-100 tabular-nums">
                                     #{sug.pedidoNum}
                                   </span>
-                                  <span className="text-xs font-black uppercase px-2 py-0.5 rounded bg-slate-900 text-amber-300 border border-amber-500/40">
-                                    {sug.empaqueItemsCount} de {sug.totalOrderItemsInPlant} prod en EMPAQUE
+                                  <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
+                                    {sug.empaqueItemsCount}/{sug.totalOrderItemsInPlant} en Empaque
                                   </span>
                                 </div>
-                                <div className="text-xs md:text-sm font-bold theme-text-main truncate mt-0.5">
+                                <div className="text-xs text-slate-600 dark:text-slate-400 truncate mt-0.5">
                                   {sug.cliente}
                                 </div>
                               </div>
-                              <span className="text-xs font-black px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 border border-amber-400 shrink-0 shadow-sm">
+                              <span
+                                className={`text-[11px] font-medium px-2.5 py-1 rounded-md shrink-0 ${
+                                  alreadyOpen
+                                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
+                                    : 'bg-[#1E293B] text-white'
+                                }`}
+                              >
                                 {alreadyOpen ? 'Abrir' : '+ Iniciar'}
                               </span>
                             </button>
@@ -2472,12 +2422,70 @@ const PackingListsModal = () => {
                 <button
                   type="button"
                   onClick={() => setShowNewListDropdown((prev) => !prev)}
-                  className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs md:text-sm uppercase tracking-wider flex items-center gap-1.5 shadow-lg border-2 border-amber-400 transition-all cursor-pointer"
+                  className="h-8 px-3 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 shadow-2xs"
                 >
-                  <Plus size={17} strokeWidth={2.8} />
-                  <span>Pedidos en Empaque</span>
+                  <Plus size={14} />
+                  <span>Agregar pedido</span>
                 </button>
               </div>
+            </div>
+
+            {/* DERECHA: SELECTOR DE VISTA + EN VIVO + CONTROLES DE VENTANA */}
+            <div className="flex items-center gap-2 shrink-0 ml-auto">
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/90 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConsultingClosedListId(null);
+                    setMainViewTab('ACTIVAS');
+                  }}
+                  className={`h-7 px-2.5 rounded-md text-xs font-medium tabular-nums flex items-center gap-1.5 transition-all cursor-pointer ${
+                    mainViewTab === 'ACTIVAS'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Package size={13} />
+                  <span>Mesa de trabajo ({activeWorkingLists.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConsultingClosedListId(null);
+                    setMainViewTab('HISTORIAL');
+                  }}
+                  className={`h-7 px-2.5 rounded-md text-xs font-medium tabular-nums flex items-center gap-1.5 transition-all cursor-pointer ${
+                    mainViewTab === 'HISTORIAL'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <History size={13} />
+                  <span>Historial ({(packingLists || []).length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new CustomEvent('cdi-force-sync'));
+                    }
+                  }}
+                  title="Sincronizar ahora mismo con todos los equipos de la planta"
+                  className="h-7 px-2 rounded-md text-xs font-medium flex items-center gap-1 bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] hover:bg-emerald-100 dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60 transition-colors cursor-pointer"
+                >
+                  <RotateCcw size={12} />
+                  <span className="hidden xl:inline">En vivo</span>
+                </button>
+              </div>
+
+              <WindowControls
+                isMaximized={isMaximized}
+                onToggleMaximize={() => setIsMaximized((prev) => !prev)}
+                onMinimize={() => setIsMinimized(true)}
+                onClose={() => setShowPackingListsModal(false)}
+              />
             </div>
           </div>
 
@@ -2485,37 +2493,37 @@ const PackingListsModal = () => {
           {/* VISTA 2: HISTORIAL DE LISTAS DE EMPAQUE CREADAS Y TERMINADAS                         */}
           {/* ==================================================================================== */}
           {mainViewTab === 'HISTORIAL' ? (
-            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-5 custom-scrollbar">
-              <div className="bg-[var(--color-surface)] border-2 border-[var(--color-border)] rounded-2xl p-5 shadow-lg">
-                <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3 custom-scrollbar">
+              <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-xl font-black uppercase theme-text-main flex items-center gap-2.5">
-                      <History className="text-indigo-600 dark:text-indigo-400" size={24} />
-                      <span>Archivo e Historial de Listas de Empaque Creadas y Terminadas</span>
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                      <History className="text-slate-500 dark:text-slate-400" size={16} />
+                      <span>Historial de listas de empaque</span>
                     </h3>
-                    <p className="text-sm font-bold theme-text-muted mt-1">
-                      Consulta todas las listas de empaque elaboradas, verifica cuántos productos se han empacado o faltan por llegar, reimprime documentos o reabre una lista activa.
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Consulta listas elaboradas, revisa faltantes por llegar, reimprime documentos o reactiva una lista.
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <div className="flex items-center bg-[var(--color-base)] border-2 border-[var(--color-border)] rounded-xl px-3.5 py-2">
-                      <Search size={17} className="theme-text-muted mr-2" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center h-8 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 focus-within:border-[#2E435B]">
+                      <Search size={14} className="text-slate-400 mr-1.5" />
                       <input
                         type="text"
                         value={historySearchTerm}
                         onChange={(e) => setHistorySearchTerm(e.target.value)}
                         placeholder="Buscar # pedido o cliente..."
-                        className="bg-transparent text-sm font-bold theme-text-main placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none w-52"
+                        className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none w-44 sm:w-52"
                       />
                     </div>
 
-                    <div className="flex items-center gap-1.5 bg-[var(--color-base)] p-1.5 rounded-xl border-2 border-[var(--color-border)]">
+                    <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
                       {[
                         { id: 'TODAS', label: `Todas (${(packingLists || []).length})` },
                         {
                           id: 'ACTIVAS',
-                          label: `Activas / Parciales (${activeWorkingLists.length})`
+                          label: `Activas (${activeWorkingLists.length})`
                         },
                         {
                           id: 'TERMINADAS',
@@ -2529,10 +2537,10 @@ const PackingListsModal = () => {
                           key={tab.id}
                           type="button"
                           onClick={() => setHistoryStatusFilter(tab.id)}
-                          className={`px-3.5 py-2 rounded-lg text-xs md:text-sm font-black uppercase transition-all cursor-pointer border ${
+                          className={`h-7 px-2.5 rounded-md text-xs font-medium tabular-nums transition-all cursor-pointer ${
                             historyStatusFilter === tab.id
-                              ? 'bg-indigo-600 text-white border-indigo-400 shadow'
-                              : 'bg-[var(--color-surface)] theme-text-main border-[var(--color-border)] hover:border-indigo-500'
+                              ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                           }`}
                         >
                           {tab.label}
@@ -2543,79 +2551,79 @@ const PackingListsModal = () => {
                 </div>
 
                 {enrichedHistoryLists.length === 0 ? (
-                  <div className="p-10 text-center rounded-2xl bg-[var(--color-base)] border-2 border-[var(--color-border)]">
-                    <History size={42} className="mx-auto mb-2.5 theme-text-muted" />
-                    <div className="text-base font-black uppercase theme-text-main">
-                      No se encontraron listas de empaque en el historial con este filtro
+                  <div className="p-8 text-center rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+                    <History size={28} className="mx-auto mb-2 text-slate-400" />
+                    <div className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                      No se encontraron listas de empaque con este filtro
                     </div>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                     {enrichedHistoryLists.slice(0, visibleHistoryLimit).map((list) => (
                       <div
                         key={list.id}
-                        className={`rounded-2xl border-2 p-5 flex flex-col justify-between gap-4 transition-all shadow-md ${
-                          list.isTerminada
-                            ? 'bg-[var(--color-base)] border-emerald-500/70'
-                            : 'bg-[var(--color-base)] border-amber-500/70'
-                        }`}
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 p-3.5 flex flex-col justify-between gap-3 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
                       >
-                        <div className="space-y-3">
+                        <div className="space-y-2.5">
                           <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-xl font-black text-amber-700 dark:text-amber-400">
-                                  PEDIDO #{list.pedidoNum}
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                                  Pedido #{list.pedidoNum}
                                 </span>
-                                <span className="px-2.5 py-0.5 rounded-lg text-xs font-black bg-indigo-900 text-amber-300 border border-indigo-400/50">
+                                <span className="px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-[#F1F5F9] text-[#334155] border border-[#E2E8F0] dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
                                   {list.numeroEmpaque || 'EMP-0001'}
                                 </span>
-                                <span className="px-2.5 py-0.5 rounded-lg text-xs font-black bg-sky-900 text-sky-200 border border-sky-400/50">
+                                <span className="px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-[#F1F5F9] text-[#334155] border border-[#E2E8F0] dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
                                   {list.codigoRemision || 'REM-0001'}
                                 </span>
-                                {list.isTerminada ? (
-                                  <span className="px-3 py-1 rounded-full text-xs font-black uppercase bg-emerald-600 text-white border border-emerald-400">
-                                    ✓ Lista Terminada
-                                  </span>
-                                ) : (
-                                  <span className="px-3 py-1 rounded-full text-xs font-black uppercase bg-amber-500 text-slate-950 border border-amber-400">
-                                    ⏳ Activa / En Curso
-                                  </span>
-                                )}
                               </div>
-                              <div className="text-sm font-extrabold theme-text-main mt-1">
+                              <div className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate mt-1">
                                 {list.cliente}
                               </div>
                             </div>
 
-                            <span className="px-3 py-1.5 rounded-xl bg-slate-900 text-amber-300 font-black text-xs md:text-sm border border-amber-500/50 shrink-0">
-                              {list.pkgCount} {list.pkgCount === 1 ? 'Bulto QR' : 'Bultos QR'}
-                            </span>
+                            <div className="flex flex-col items-end gap-1 shrink-0">
+                              {list.isTerminada ? (
+                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                                  Terminada
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] dark:bg-amber-950/45 dark:text-amber-300 dark:border-amber-800/60">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                                  Activa
+                                </span>
+                              )}
+                              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                                {list.pkgCount} {list.pkgCount === 1 ? 'bulto QR' : 'bultos QR'}
+                              </span>
+                            </div>
                           </div>
 
-                          <div className="grid grid-cols-3 gap-2 bg-[var(--color-surface)] p-3 rounded-xl border border-[var(--color-border)] text-center">
+                          <div className="grid grid-cols-3 gap-2 bg-white dark:bg-[#111827] p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-center">
                             <div>
-                              <div className="text-xs font-bold theme-text-muted uppercase">
-                                Unds en Bultos
+                              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Empacadas
                               </div>
-                              <div className="text-base font-black text-emerald-700 dark:text-emerald-400 mt-0.5">
+                              <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400 mt-0.5 tabular-nums">
                                 {list.totalPackedUnits} unds
                               </div>
                             </div>
                             <div>
-                              <div className="text-xs font-bold theme-text-muted uppercase">
-                                En Empaque Hoy
+                              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                En Empaque
                               </div>
-                              <div className="text-base font-black text-amber-700 dark:text-amber-400 mt-0.5">
+                              <div className="text-xs font-bold text-amber-700 dark:text-amber-400 mt-0.5 tabular-nums">
                                 {list.inEmpaqueNowCount} prod
                               </div>
                             </div>
                             <div>
-                              <div className="text-xs font-bold theme-text-muted uppercase">
-                                Faltan por Llegar
+                              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Por llegar
                               </div>
                               <div
-                                className={`text-base font-black mt-0.5 ${
+                                className={`text-xs font-bold mt-0.5 tabular-nums ${
                                   list.pendingOtherAreasCount > 0
                                     ? 'text-rose-700 dark:text-rose-400'
                                     : 'text-emerald-700 dark:text-emerald-400'
@@ -2626,37 +2634,34 @@ const PackingListsModal = () => {
                             </div>
                           </div>
 
-                          <div className="text-xs font-bold theme-text-muted flex items-center justify-between">
-                            <span>
-                              Actualizado:{' '}
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
+                            <span className="truncate">
                               {list.actualizadoEn
                                 ? new Date(list.actualizadoEn).toLocaleString('es-CO')
                                 : 'Reciente'}
                             </span>
-                            <span>Por: {list.creadoPor || 'Empaque'}</span>
+                            <span className="shrink-0">Por: {list.creadoPor || 'Empaque'}</span>
                           </div>
                         </div>
 
-                        <div className="pt-3 border-t border-[var(--color-border)] flex flex-wrap items-center gap-2">
+                        <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => handleOpenOrConsultFromHistory(list)}
-                            className="flex-1 py-2.5 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs md:text-sm uppercase flex items-center justify-center gap-1.5 cursor-pointer shadow"
+                            className="flex-1 h-8 px-2.5 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] text-white font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                           >
-                            <Eye size={16} />
-                            <span>
-                              {list.isTerminada ? 'Consultar / Abrir' : 'Continuar Empaque'}
-                            </span>
+                            <Eye size={13} />
+                            <span>{list.isTerminada ? 'Consultar' : 'Continuar'}</span>
                           </button>
 
                           {list.isTerminada && (
                             <button
                               type="button"
                               onClick={() => handleReopenPackingList(list)}
-                              className="py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white border-2 border-indigo-400 font-black text-xs md:text-sm uppercase flex items-center gap-1.5 cursor-pointer shadow"
+                              className="h-8 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60 font-medium text-xs flex items-center gap-1 cursor-pointer transition-colors"
                               title="Reactivar lista de empaque como Activa"
                             >
-                              <RotateCcw size={15} />
+                              <RotateCcw size={13} />
                               <span>Reactivar</span>
                             </button>
                           )}
@@ -2664,31 +2669,31 @@ const PackingListsModal = () => {
                           <button
                             type="button"
                             onClick={() => handlePrint('LISTA_COMPLETA', null, list)}
-                            className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border-2 border-slate-600 cursor-pointer"
+                            className="h-8 w-8 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 flex items-center justify-center cursor-pointer transition-colors"
                             title="Imprimir Lista de Empaque Oficial"
                           >
-                            <Printer size={17} />
+                            <Printer size={14} />
                           </button>
 
                           <button
                             type="button"
                             onClick={() => handlePrint('ROTULOS_QR', null, list)}
-                            className="p-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white border-2 border-indigo-400 cursor-pointer"
+                            className="h-8 w-8 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 flex items-center justify-center cursor-pointer transition-colors"
                             title="Imprimir Etiquetas QR de esta Lista"
                           >
-                            <QrCode size={17} />
+                            <QrCode size={14} />
                           </button>
                         </div>
                       </div>
                     ))}
                     {enrichedHistoryLists.length > visibleHistoryLimit && (
-                      <div className="col-span-full flex justify-center pt-2">
+                      <div className="col-span-full flex justify-center pt-1">
                         <button
                           type="button"
                           onClick={() => setVisibleHistoryLimit((prev) => prev + 24)}
-                          className="px-5 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-800 dark:text-amber-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                          className="h-8 px-4 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium text-xs cursor-pointer transition-colors"
                         >
-                          Cargar más listas de empaque ({enrichedHistoryLists.length - visibleHistoryLimit} restantes)
+                          Cargar más listas ({enrichedHistoryLists.length - visibleHistoryLimit} restantes)
                         </button>
                       </div>
                     )}
@@ -2701,58 +2706,46 @@ const PackingListsModal = () => {
             /* VISTA 1: MESA DE TRABAJO DE LISTAS DE EMPAQUE ACTIVAS                                */
             /* ==================================================================================== */
             <>
-              <div className="bg-[var(--color-surface)]/80 border-b-2 border-[var(--color-border)] px-4 md:px-6 py-3 shrink-0">
-                <div className="flex items-center justify-between mb-2">
+              <div className="bg-white/95 dark:bg-[#111827]/95 border-b border-slate-200 dark:border-slate-800 px-4 py-2 shrink-0">
+                <div className={`flex items-center justify-between ${isTabsExpanded ? 'mb-1.5' : ''}`}>
                   <button
                     type="button"
                     onClick={() => setIsTabsExpanded(!isTabsExpanded)}
-                    className="flex items-center gap-2 text-xs md:text-sm font-black uppercase tracking-wider theme-text-main hover:text-amber-600 dark:hover:text-amber-400 cursor-pointer"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                   >
-                    <FolderOpen size={17} className="text-amber-600 dark:text-amber-400" />
-                    <span>
-                      Listas de Empaque en Mesa de Trabajo ({activeWorkingLists.length})
+                    <FolderOpen size={14} className="text-slate-500 dark:text-slate-400" />
+                    <span className="tabular-nums">
+                      Listas en mesa de trabajo ({activeWorkingLists.length})
                     </span>
-                    {isTabsExpanded ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+                    {isTabsExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConsultingClosedListId(null);
-                      setMainViewTab('HISTORIAL');
-                    }}
-                    className="px-3 py-1 rounded-xl bg-indigo-600/15 dark:bg-indigo-600/25 border border-indigo-500/50 text-xs md:text-sm font-black uppercase text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <History size={16} />
-                    <span>Ver Historial Completo de Listas ({(packingLists || []).length})</span>
-                  </button>
+
+                  {activePackingList && !isTabsExpanded && (
+                    <span className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-xs tabular-nums">
+                      Activa: #{activePackingList.pedidoNum} · {activePackingList.cliente}
+                    </span>
+                  )}
                 </div>
 
                 {isTabsExpanded && (
-                  <div className="flex items-center gap-2.5 overflow-x-auto pb-1 custom-scrollbar">
+                  <div className="flex items-center gap-2 overflow-x-auto pb-0.5 custom-scrollbar">
                     {activeWorkingLists.length === 0 ? (
-                      <div className="text-sm font-bold theme-text-main py-2.5 px-4 rounded-xl bg-[var(--color-base)] border-2 border-dashed border-[var(--color-border)]">
-                        No hay listas de empaque activas abiertas en este momento. Selecciona arriba un pedido con productos en{' '}
-                        <strong>EMPAQUE</strong> o consulta listas cerradas en el{' '}
-                        <strong>Historial de Listas</strong>.
+                      <div className="text-xs text-slate-500 dark:text-slate-400 py-1.5 px-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700">
+                        No hay listas abiertas. Selecciona un pedido en{' '}
+                        <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                          Agregar pedido
+                        </strong>{' '}
+                        o revisa el{' '}
+                        <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                          Historial
+                        </strong>
+                        .
                       </div>
                     ) : (
                       activeWorkingLists.map((list) => {
                         const isActive =
                           !consultingClosedListId && activePackingList?.id === list.id;
                         const pkgCount = Array.isArray(list.packages) ? list.packages.length : 0;
-                        const totalPackedUnits = (list.packages || []).reduce(
-                          (acc, p) =>
-                            acc +
-                            (p.items || []).reduce(
-                              (s, it) =>
-                                s +
-                                (it.esSubpaqueteAdicional
-                                  ? 0
-                                  : Number(it.cantidadEnEsteBulto ?? it.cantidadEmpacada) || 0),
-                              0
-                            ),
-                          0
-                        );
 
                         return (
                           <div
@@ -2761,35 +2754,43 @@ const PackingListsModal = () => {
                               setConsultingClosedListId(null);
                               setActiveListId(list.id);
                             }}
-                            className={`group cursor-pointer rounded-2xl px-4 py-2.5 border-2 transition-all flex items-center gap-3.5 shrink-0 ${
+                            className={`group cursor-pointer rounded-lg px-3 py-1.5 border text-xs transition-all flex items-center gap-2 shrink-0 ${
                               isActive
-                                ? 'bg-amber-500/20 border-amber-500 theme-text-main shadow-md'
-                                : 'bg-[var(--color-base)] border-[var(--color-border)] theme-text-main hover:border-amber-500'
+                                ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 shadow-2xs'
+                                : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600'
                             }`}
                           >
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-black text-base text-amber-700 dark:text-amber-400">
-                                  PEDIDO #{list.pedidoNum}
-                                </span>
-                                <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-slate-900 text-amber-300 border border-amber-500/50">
-                                  {pkgCount} {pkgCount === 1 ? 'Bulto QR' : 'Bultos QR'}
-                                </span>
-                              </div>
-                              <div className="text-xs md:text-sm font-extrabold truncate max-w-[200px] theme-text-main mt-0.5">
-                                {list.cliente}
-                              </div>
-                              <div className="text-xs theme-text-muted font-bold">
-                                {totalPackedUnits} unds en bultos
-                              </div>
-                            </div>
+                            <span className="font-semibold tabular-nums">#{list.pedidoNum}</span>
+                            <span
+                              className={`truncate max-w-[130px] ${
+                                isActive
+                                  ? 'text-slate-200 dark:text-slate-600'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                              title={list.cliente}
+                            >
+                              {list.cliente}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[11px] font-medium tabular-nums ${
+                                isActive
+                                  ? 'bg-white/15 text-white dark:bg-slate-900/10 dark:text-slate-800'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {pkgCount} {pkgCount === 1 ? 'bulto' : 'bultos'}
+                            </span>
                             <button
                               type="button"
                               onClick={(e) => handleDeletePackingList(list, e)}
                               title="Eliminar esta lista de empaque"
-                              className="text-red-600 dark:text-red-400 bg-red-500/10 hover:bg-red-600 hover:text-white border border-red-500/30 p-1.5 rounded-lg transition-colors cursor-pointer"
+                              className={`p-0.5 rounded transition-colors cursor-pointer ${
+                                isActive
+                                  ? 'text-slate-300 hover:text-rose-300 dark:text-slate-500 dark:hover:text-rose-600'
+                                  : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                              }`}
                             >
-                              <Trash2 size={16} />
+                              <Trash2 size={13} />
                             </button>
                           </div>
                         );
@@ -2800,24 +2801,23 @@ const PackingListsModal = () => {
               </div>
 
               {!activePackingList ? (
-                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-                  <div className="w-20 h-20 rounded-3xl bg-amber-500/15 border-2 border-amber-500/50 flex items-center justify-center text-amber-600 dark:text-amber-400 mb-4">
-                    <Package size={44} />
+                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center overflow-y-auto">
+                  <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 dark:text-slate-400 mb-3">
+                    <Package size={24} />
                   </div>
-                  <h3 className="text-2xl font-black uppercase theme-text-main mb-2">
-                    Pedidos Disponibles en el Área de EMPAQUE
+                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 mb-1">
+                    Pedidos disponibles en área de Empaque
                   </h3>
-                  <p className="text-base font-bold theme-text-muted max-w-xl mb-6">
-                    Selecciona un pedido para empacar sus productos en <strong>EMPAQUE</strong> y visualizar al mismo tiempo cuántos productos de ese pedido faltan por llegar desde otras áreas de la planta.
+                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-lg mb-5">
+                    Selecciona un pedido para organizar bultos con QR y monitorear los ítems pendientes por llegar de planta.
                   </p>
                   {eligibleEmpaqueOrdersSummary.length === 0 ? (
-                    <div className="px-6 py-5 rounded-2xl bg-[var(--color-surface)] border-2 border-[var(--color-border)] text-sm font-bold theme-text-main max-w-md">
-                      Actualmente no hay ningún producto ubicado en el área de{' '}
-                      <strong>EMPAQUE</strong>. Puedes consultar listas anteriores en la pestaña{' '}
-                      <strong>Historial de Listas</strong> arriba.
+                    <div className="px-4 py-3 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 max-w-md">
+                      Actualmente no hay productos en el área de Empaque. Puedes consultar listas anteriores en la pestaña{' '}
+                      <strong className="font-semibold">Historial</strong>.
                     </div>
                   ) : (
-                    <div className="flex flex-wrap justify-center gap-3 max-w-3xl">
+                    <div className="flex flex-wrap justify-center gap-2.5 max-w-3xl">
                       {eligibleEmpaqueOrdersSummary.map((sug) => (
                         <button
                           key={sug.pedidoNum}
@@ -2825,16 +2825,16 @@ const PackingListsModal = () => {
                           onClick={() =>
                             handleCreateOrOpenPackingList(sug.pedidoNum, sug.cliente)
                           }
-                          className="px-5 py-3.5 rounded-2xl bg-[var(--color-surface)] hover:bg-amber-500/15 border-2 border-[var(--color-border)] hover:border-amber-500 transition-all text-left shadow cursor-pointer"
+                          className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#111827] hover:bg-slate-50 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 hover:border-slate-400 transition-all text-left cursor-pointer min-w-[200px]"
                         >
-                          <div className="font-black text-base text-amber-700 dark:text-amber-400">
+                          <div className="font-bold text-sm text-slate-900 dark:text-slate-100 tabular-nums">
                             Pedido #{sug.pedidoNum}
                           </div>
-                          <div className="text-sm font-extrabold theme-text-main truncate max-w-[220px]">
+                          <div className="text-xs font-medium text-slate-600 dark:text-slate-300 truncate max-w-[210px]">
                             {sug.cliente}
                           </div>
-                          <div className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400 mt-1">
-                            {sug.empaqueItemsCount} de {sug.totalOrderItemsInPlant} prod en EMPAQUE ({sug.empaqueTotalUnits} unds)
+                          <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 mt-1 tabular-nums">
+                            {sug.empaqueItemsCount}/{sug.totalOrderItemsInPlant} en Empaque ({sug.empaqueTotalUnits} unds)
                           </div>
                         </button>
                       ))}
@@ -2842,65 +2842,62 @@ const PackingListsModal = () => {
                   )}
                 </div>
               ) : (
-                <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6 custom-scrollbar">
-                  {consultingClosedListId && activePackingList.estadoLista === 'TERMINADA' && (
-                    <div className="bg-indigo-900 border-2 border-indigo-400 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-white shadow-md">
-                      <div className="flex items-center gap-2.5 text-xs md:text-sm font-black uppercase text-white">
-                        <Eye size={18} className="text-amber-300 shrink-0" />
-                        <span>
-                          Consultando Lista de Empaque Cerrada del Historial (Pedido #{activePackingList.pedidoNum}) — No permanece abierta en la Mesa de Trabajo
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConsultingClosedListId(null);
-                          setMainViewTab('HISTORIAL');
-                        }}
-                        className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase cursor-pointer shadow"
-                      >
-                        ← Volver al Historial de Listas
-                      </button>
-                    </div>
-                  )}
-
-                  {/* BARRA DE RESUMEN DEL PEDIDO COMPLETO Y BOTONES DE ACCIÓN GRANDES Y VISIBLES */}
-                  <div className="bg-[var(--color-surface)] border-2 border-[var(--color-border)] rounded-2xl p-5 shadow-lg space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                      <div>
-                        <div className="flex items-center gap-3 flex-wrap">
-                          <span className="text-2xl md:text-3xl font-black text-amber-700 dark:text-amber-400">
-                            PEDIDO #{activePackingList.pedidoNum}
+                <div className="flex-1 min-h-0 flex flex-col">
+                  {/* CABECERA COMPACTA DEL PEDIDO ACTIVO + 4 KPIS + BARRA DE ETAPAS */}
+                  <div className="shrink-0 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-4 py-2.5 space-y-2">
+                    {consultingClosedListId && activePackingList.estadoLista === 'TERMINADA' && (
+                      <div className="bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 text-slate-700 dark:text-slate-200 font-medium">
+                          <Eye size={14} className="text-slate-500 shrink-0" />
+                          <span>
+                            Consultando lista cerrada del historial (Pedido #{activePackingList.pedidoNum})
                           </span>
-                          <span className="px-3 py-1 rounded-xl text-xs md:text-sm font-black uppercase bg-indigo-900 text-amber-300 border-2 border-indigo-400">
-                            📦 N° EMPAQUE: {activePackingList.numeroEmpaque || 'EMP-0001'}
-                          </span>
-                          <span className="px-3 py-1 rounded-xl text-xs md:text-sm font-black uppercase bg-sky-900 text-sky-200 border-2 border-sky-400">
-                            📄 REMISIÓN: {activePackingList.codigoRemision || 'REM-0001'}
-                          </span>
-                          <span className="text-base md:text-lg font-black theme-text-main uppercase">
-                            • {activePackingList.cliente}
-                          </span>
-                          {activePackingList.estadoLista === 'TERMINADA' ? (
-                            <span className="px-3.5 py-1 rounded-full text-xs md:text-sm font-black uppercase bg-emerald-600 text-white border-2 border-emerald-400">
-                              ✓ Lista de Empaque Terminada
-                            </span>
-                          ) : (
-                            <span className="px-3.5 py-1 rounded-full text-xs md:text-sm font-black uppercase bg-amber-500 text-slate-950 border-2 border-amber-400">
-                              ⏳ Lista de Empaque Activa
-                            </span>
-                          )}
                         </div>
-                        <p className="text-sm font-bold theme-text-muted mt-1">
-                          Bultos físicos generados con QR individual:{' '}
-                          <strong className="text-amber-700 dark:text-amber-400">
-                            {(activePackingList.packages || []).length} bultos (
-                            {packingStats.totalUnidadesEmpacadas} unds empacadas)
-                          </strong>
-                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConsultingClosedListId(null);
+                            setMainViewTab('HISTORIAL');
+                          }}
+                          className="h-7 px-2.5 rounded-md bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 font-medium text-xs cursor-pointer hover:bg-slate-50"
+                        >
+                          ← Volver al historial
+                        </button>
+                      </div>
+                    )}
+
+                    {/* BARRA DE RESUMEN EN UNA SOLA LÍNEA LIMPIA */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap min-w-0">
+                        <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                          Pedido #{activePackingList.pedidoNum}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-medium bg-[#F1F5F9] text-[#334155] border border-[#E2E8F0] dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
+                          {activePackingList.numeroEmpaque || 'EMP-0001'}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-medium bg-[#F1F5F9] text-[#334155] border border-[#E2E8F0] dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
+                          {activePackingList.codigoRemision || 'REM-0001'}
+                        </span>
+                        <span
+                          className="text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 truncate max-w-[220px] sm:max-w-[300px]"
+                          title={activePackingList.cliente}
+                        >
+                          {activePackingList.cliente}
+                        </span>
+                        {activePackingList.estadoLista === 'TERMINADA' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                            Terminada
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] dark:bg-amber-950/45 dark:text-amber-300 dark:border-amber-800/60">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                            Activa
+                          </span>
+                        )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {completedEmpaqueProductsReadyForDispatch.length > 0 && (
                           <button
                             type="button"
@@ -2909,12 +2906,11 @@ const PackingListsModal = () => {
                                 completedEmpaqueProductsReadyForDispatch
                               )
                             }
-                            className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs md:text-sm uppercase tracking-wider flex items-center gap-2 shadow-lg border-2 border-emerald-300 transition-colors cursor-pointer"
+                            className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                           >
-                            <Truck size={18} />
-                            <span>
-                              Transferir {completedEmpaqueProductsReadyForDispatch.length}{' '}
-                              Producto(s) a DESPACHOS
+                            <Truck size={14} />
+                            <span className="tabular-nums">
+                              Transferir ({completedEmpaqueProductsReadyForDispatch.length})
                             </span>
                           </button>
                         )}
@@ -2922,1211 +2918,1340 @@ const PackingListsModal = () => {
                         <button
                           type="button"
                           onClick={() => handlePrint('ROTULOS_QR')}
-                          className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs md:text-sm uppercase tracking-wider flex items-center gap-2 shadow-md border-2 border-indigo-400 transition-all cursor-pointer"
+                          className="h-8 px-3 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
-                          <QrCode size={18} />
-                          <span>
-                            Imprimir {(activePackingList.packages || []).length} Etiquetas QR
+                          <QrCode size={14} />
+                          <span className="tabular-nums">
+                            Etiquetas QR ({(activePackingList.packages || []).length})
                           </span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => handlePrint('LISTA_COMPLETA')}
-                          className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-black text-xs md:text-sm uppercase tracking-wider flex items-center gap-2 shadow-md border-2 border-slate-600 transition-all cursor-pointer"
+                          className="h-8 px-3 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
-                          <Printer size={18} />
-                          <span>Imprimir Lista de Empaque</span>
+                          <Printer size={14} />
+                          <span>Imprimir lista</span>
                         </button>
 
                         {activePackingList.estadoLista === 'TERMINADA' ? (
                           <button
                             type="button"
                             onClick={() => handleReopenPackingList(activePackingList)}
-                            className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs md:text-sm uppercase tracking-wider flex items-center gap-2 shadow-md border-2 border-amber-300 transition-all cursor-pointer"
+                            className="h-8 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60 font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                           >
-                            <RotateCcw size={18} />
-                            <span>Reactivar Lista</span>
+                            <RotateCcw size={14} />
+                            <span>Reactivar</span>
                           </button>
                         ) : (
                           <button
                             type="button"
                             onClick={handleAttemptClosePackingList}
-                            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs md:text-sm uppercase tracking-wider flex items-center gap-2 shadow-md transition-all cursor-pointer border-2 border-emerald-400"
+                            className="h-8 px-3 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] text-white font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                             title="Verifica si el pedido está completo o si aún faltan productos por despachar"
                           >
-                            <CheckCircle2 size={18} />
-                            <span>Cerrar / Finalizar Lista de Empaque</span>
+                            <CheckCircle2 size={14} />
+                            <span>Cerrar lista</span>
                           </button>
                         )}
                       </div>
                     </div>
 
-                    {/* 4 TARJETAS DE PANORAMA DEL PEDIDO COMPLETO CON LETRA Y BORDES MÁS VISIBLES */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                      <div className="bg-[var(--color-base)] border-2 border-[var(--color-border)] rounded-2xl p-3.5 flex items-center justify-between">
-                        <div>
-                          <div className="text-xs font-black uppercase theme-text-muted">
-                            Total Productos del Pedido
+                    {/* 4 TARJETAS KPI DELGADAS */}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                      <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                            Total pedido
                           </div>
-                          <div className="text-xl font-black theme-text-main mt-0.5">
-                            {orderPanorama.totalOrderItemsCount} productos
-                          </div>
-                          <div className="text-xs md:text-sm font-bold theme-text-muted">
-                            {orderPanorama.totalOrderUnitsCount} unidades totales
-                          </div>
-                        </div>
-                        <Package className="theme-text-muted" size={30} />
-                      </div>
-
-                      <div className="bg-[var(--color-base)] border-2 border-emerald-500/70 rounded-2xl p-3.5 flex items-center justify-between">
-                        <div>
-                          <div className="text-xs font-black uppercase text-emerald-700 dark:text-emerald-400">
-                            Ya Empacados / En Despachos
-                          </div>
-                          <div className="text-xl font-black text-emerald-700 dark:text-emerald-400 mt-0.5">
-                            {orderPanorama.packedOrDispatchedItemsCount +
-                              completedEmpaqueProductsReadyForDispatch.length}{' '}
-                            productos
-                          </div>
-                          <div className="text-xs md:text-sm font-bold text-emerald-800 dark:text-emerald-300">
-                            {(activePackingList.packages || []).length} bultos QR (
-                            {packingStats.totalUnidadesEmpacadas} unds)
+                          <div className="flex items-baseline gap-1.5 mt-0.5">
+                            <span className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                              {orderPanorama.totalOrderItemsCount} prod
+                            </span>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              · {orderPanorama.totalOrderUnitsCount} unds
+                            </span>
                           </div>
                         </div>
-                        <CheckCircle className="text-emerald-600 dark:text-emerald-400" size={30} />
+                        <Package className="text-slate-400 shrink-0" size={18} />
                       </div>
 
-                      <div className="bg-[var(--color-base)] border-2 border-amber-500/70 rounded-2xl p-3.5 flex items-center justify-between">
-                        <div>
-                          <div className="text-xs font-black uppercase text-amber-700 dark:text-amber-400">
-                            En Área EMPAQUE (Por Empacar)
-                          </div>
-                          <div className="text-xl font-black text-amber-700 dark:text-amber-400 mt-0.5">
-                            {pendingEmpaqueProducts.length} productos
-                          </div>
-                          <div className="text-xs md:text-sm font-bold text-amber-800 dark:text-amber-300">
-                            {packingStats.totalUnidadesPendientes} unds listas para empacar
-                          </div>
-                        </div>
-                        <Calculator className="text-amber-600 dark:text-amber-400" size={30} />
-                      </div>
-
-                      <div
-                        onClick={() => setIsPendingArrivalExpanded(true)}
-                        className={`rounded-2xl p-3.5 flex items-center justify-between cursor-pointer transition-all border-2 ${
-                          orderPanorama.pendingArrivalItems.length > 0
-                            ? 'bg-rose-500/10 dark:bg-rose-950/40 border-rose-500 hover:bg-rose-500/20'
-                            : 'bg-emerald-500/10 dark:bg-emerald-950/30 border-emerald-500'
-                        }`}
-                        title="Haz clic para ver qué productos faltan por llegar a Empaque y en qué área están"
+                      <button
+                        type="button"
+                        onClick={() => setActiveStageTab('ETAPA_3')}
+                        className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 hover:border-emerald-300 dark:hover:border-emerald-700 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
                       >
-                        <div>
-                          <div
-                            className={`text-xs font-black uppercase ${
-                              orderPanorama.pendingArrivalItems.length > 0
-                                ? 'text-rose-700 dark:text-rose-400'
-                                : 'text-emerald-700 dark:text-emerald-400'
-                            }`}
-                          >
-                            Faltan por Llegar a Empaque
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                            Empacados / Despachos
                           </div>
-                          <div
-                            className={`text-xl font-black mt-0.5 ${
-                              orderPanorama.pendingArrivalItems.length > 0
-                                ? 'text-rose-700 dark:text-rose-400'
-                                : 'text-emerald-700 dark:text-emerald-400'
-                            }`}
-                          >
-                            {orderPanorama.pendingArrivalItems.length} productos
+                          <div className="flex items-baseline gap-1.5 mt-0.5">
+                            <span className="text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                              {orderPanorama.packedOrDispatchedItemsCount +
+                                completedEmpaqueProductsReadyForDispatch.length}{' '}
+                              prod
+                            </span>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              · {(activePackingList.packages || []).length} bultos ({packingStats.totalUnidadesEmpacadas} u)
+                            </span>
                           </div>
-                          <div className="text-xs md:text-sm font-bold theme-text-main">
-                            {orderPanorama.pendingArrivalItems.length > 0
-                              ? `En ${orderPanorama.pendingByAreaList.length} área(s) de planta`
-                              : '✓ 100% ya llegó a Empaque'}
+                        </div>
+                        <CheckCircle className="text-emerald-600 dark:text-emerald-400 shrink-0" size={18} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveStageTab('ETAPA_1')}
+                        className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 hover:border-amber-300 dark:hover:border-amber-700 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                            En área Empaque
+                          </div>
+                          <div className="flex items-baseline gap-1.5 mt-0.5">
+                            <span className="text-base font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                              {pendingEmpaqueProducts.length} prod
+                            </span>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              · {packingStats.totalUnidadesPendientes} por empacar
+                            </span>
+                          </div>
+                        </div>
+                        <Calculator className="text-amber-600 dark:text-amber-400 shrink-0" size={18} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsPendingArrivalExpanded(true);
+                          setActiveStageTab('ETAPA_2');
+                        }}
+                        className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                          orderPanorama.pendingArrivalItems.length > 0
+                            ? 'bg-rose-50/60 dark:bg-rose-950/25 border-rose-200 dark:border-rose-800/60 hover:border-rose-300'
+                            : 'bg-slate-50/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800 hover:border-emerald-300'
+                        }`}
+                        title="Ver productos pendientes por llegar de planta"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                            Por llegar de planta
+                          </div>
+                          <div className="flex items-baseline gap-1.5 mt-0.5">
+                            <span
+                              className={`text-base font-bold tabular-nums ${
+                                orderPanorama.pendingArrivalItems.length > 0
+                                  ? 'text-rose-700 dark:text-rose-400'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                              }`}
+                            >
+                              {orderPanorama.pendingArrivalItems.length} prod
+                            </span>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {orderPanorama.pendingArrivalItems.length > 0
+                                ? `· ${orderPanorama.pendingByAreaList.length} área(s)`
+                                : '· 100% en Empaque'}
+                            </span>
                           </div>
                         </div>
                         <MapPin
-                          className={
+                          className={`shrink-0 ${
                             orderPanorama.pendingArrivalItems.length > 0
-                              ? 'text-rose-400'
-                              : 'text-emerald-400'
-                          }
-                          size={30}
+                              ? 'text-rose-500 dark:text-rose-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                          size={18}
                         />
-                      </div>
+                      </button>
                     </div>
 
-                    <div className="w-full bg-slate-800/80 h-3 rounded-full overflow-hidden border border-slate-700">
+                    {/* BARRA DE PROGRESO FINA */}
+                    <div className="w-full bg-slate-200 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
                       <div
                         className={`h-full transition-all duration-300 ${
-                          packingStats.pctUnidades === 100 ? 'bg-emerald-500' : 'bg-amber-500'
+                          packingStats.pctUnidades === 100 ? 'bg-emerald-500' : 'bg-[#D4AF37]'
                         }`}
                         style={{ width: `${packingStats.pctUnidades}%` }}
                       />
                     </div>
                   </div>
 
-                  {/* ==================================================================================== */}
-                  {/* SECCIÓN 1: PRODUCTOS EN ÁREA 'EMPAQUE' CON INTERFAZ LIMPIA Y OPCIONES BAJO DEMANDA   */}
-                  {/* ==================================================================================== */}
-                  <div className="bg-[var(--color-surface)] border-2 border-[var(--color-border)] rounded-2xl overflow-hidden shadow-lg">
-                    <div className="px-5 py-3.5 bg-amber-500/10 border-b-2 border-[var(--color-border)] flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5">
-                        <Calculator size={22} className="text-amber-400" />
-                        <h3 className="text-base md:text-lg font-black uppercase tracking-wider theme-text-main">
-                          1. Productos en Área 'EMPAQUE' Pendientes por Asignar a Bultos / Guacales ({pendingEmpaqueProducts.length})
-                        </h3>
-                      </div>
-                      <input
-                        type="text"
-                        value={filterProductSearch}
-                        onChange={(e) => setFilterProductSearch(e.target.value)}
-                        placeholder="Filtrar por código o nombre..."
-                        className="bg-[var(--color-base)] border-2 border-[var(--color-border)] rounded-xl px-3.5 py-1.5 text-sm font-bold theme-text-main focus:outline-none focus:border-amber-500"
-                      />
+                  {/* BARRA DE NAVEGACIÓN POR ETAPAS (TABS / STEPPER COMPACTO) */}
+                  <div className="shrink-0 bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setActiveStageTab('ETAPA_1')}
+                        className={`h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer border ${
+                          activeStageTab === 'ETAPA_1'
+                            ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 shadow-2xs'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <span>Etapa 1 · Pendientes por empacar</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-semibold tabular-nums ${
+                            activeStageTab === 'ETAPA_1'
+                              ? 'bg-white/20 text-white dark:bg-slate-900/15 dark:text-slate-900'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                          }`}
+                        >
+                          {pendingEmpaqueProducts.length}
+                        </span>
+                        {completedEmpaqueProductsReadyForDispatch.length > 0 && (
+                          <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 tabular-nums">
+                            +{completedEmpaqueProductsReadyForDispatch.length} listos
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsPendingArrivalExpanded(true);
+                          setActiveStageTab('ETAPA_2');
+                        }}
+                        className={`h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer border ${
+                          activeStageTab === 'ETAPA_2'
+                            ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 shadow-2xs'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <span>Etapa 2 · Por llegar de planta</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-semibold tabular-nums ${
+                            activeStageTab === 'ETAPA_2'
+                              ? 'bg-white/20 text-white dark:bg-slate-900/15 dark:text-slate-900'
+                              : orderPanorama.pendingArrivalItems.length > 0
+                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          }`}
+                        >
+                          {orderPanorama.pendingArrivalItems.length}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveStageTab('ETAPA_3')}
+                        className={`h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer border ${
+                          activeStageTab === 'ETAPA_3'
+                            ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 shadow-2xs'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <span>Etapa 3 · Bultos y QR generados</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-semibold tabular-nums ${
+                            activeStageTab === 'ETAPA_3'
+                              ? 'bg-white/20 text-white dark:bg-slate-900/15 dark:text-slate-900'
+                              : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {(activePackingList.packages || []).length}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveStageTab('TODAS')}
+                        className={`h-8 px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer border ${
+                          activeStageTab === 'TODAS'
+                            ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
+                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        Ver todo
+                      </button>
                     </div>
 
-                    <div className="p-4 md:p-5 space-y-4">
-                      {pendingEmpaqueProducts.length === 0 ? (
-                        <div className="p-7 rounded-2xl bg-[var(--color-base)] border-2 border-[var(--color-border)] text-center space-y-2.5">
-                          <CheckCircle size={38} className="text-emerald-400 mx-auto" />
-                          <div className="text-base md:text-lg font-black uppercase theme-text-main">
-                            No hay productos pendientes por empacar actualmente en el área 'EMPAQUE'
-                          </div>
-                          <p className="text-sm font-bold theme-text-muted max-w-2xl mx-auto">
-                            Todos los productos que ya habían ingresado a <strong>EMPAQUE</strong> tienen sus bultos generados.
-                            {orderPanorama.pendingArrivalItems.length > 0 && (
-                              <span className="text-rose-400 font-black block mt-1.5 text-sm md:text-base">
-                                ⚠️ Atención: Aún faltan {orderPanorama.pendingArrivalItems.length} producto(s) de este pedido por llegar a Empaque desde otras áreas (ver Sección 2 abajo).
-                              </span>
-                            )}
-                          </p>
-                        </div>
-                      ) : (
-                        <>
-                          {pendingEmpaqueProducts.slice(0, visibleEmpaqueItemsLimit).map((prod) => {
-                          const calc = itemCalculators[prod.itemKey] || {
-                            openPanel: null,
-                            mode: 'LOTES_IGUALES',
-                            tipoEmpaque: 'Paquete',
-                            numBultos: 1,
-                            undsPorBulto: prod.cantidadPendiente,
-                            numSubpaquetes: 2,
-                            unidadesParaSubpaquetes: 1,
-                            manualQty: prod.cantidadPendiente,
-                            targetPkgId: 'NUEVO',
-                            observaciones: ''
-                          };
-
-                          const numBultos = Math.max(0, Math.floor(Number(calc.numBultos) || 0));
-                          const undsPorBulto = Math.max(
-                            0,
-                            Math.floor(Number(calc.undsPorBulto) || 0)
-                          );
-                          const manualQty = Math.max(0, Math.floor(Number(calc.manualQty) || 0));
-                          const numSubpaquetes = Math.max(
-                            2,
-                            Math.floor(Number(calc.numSubpaquetes) || 2)
-                          );
-
-                          const totalUnitsToAssign =
-                            calc.openPanel === 'SUBPAQUETES'
-                              ? Math.max(
-                                  1,
-                                  Math.min(
-                                    prod.cantidadPendiente,
-                                    Math.floor(Number(calc.unidadesParaSubpaquetes) || 1)
-                                  )
-                                )
-                              : calc.openPanel === 'AGRUPACION_MANUAL'
-                              ? manualQty
-                              : numBultos * undsPorBulto;
-
-                          const exceedsBalance = totalUnitsToAssign > prod.cantidadPendiente;
-                          const isZeroOrInvalid = totalUnitsToAssign <= 0;
-                          const isValidMath = !exceedsBalance && !isZeroOrInvalid;
-
-                          return (
-                            <div
-                              key={prod.itemKey}
-                              className="rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-base)] p-4 md:p-5 shadow-md space-y-4"
-                            >
-                              {/* ENCABEZADO DEL PRODUCTO CON LETRA GRANDE Y CLARA */}
-                              <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[var(--color-border)] pb-3.5">
-                                <div className="flex items-center gap-3 flex-wrap">
-                                  <span className="font-mono text-sm md:text-base font-black px-3 py-1.5 rounded-xl bg-slate-900 text-amber-300 border-2 border-amber-500/50">
-                                    {prod.codArticulo}
-                                  </span>
-                                  <span className="text-base md:text-lg font-black theme-text-main">
-                                    {prod.nombre}
-                                  </span>
-                                  <span className="px-3 py-1 rounded-lg text-xs font-black uppercase bg-emerald-600 text-white border border-emerald-400">
-                                    📍 Área Actual: EMPAQUE
-                                  </span>
-                                </div>
-
-                                <div className="flex items-center gap-2.5 flex-wrap">
-                                  <div className="px-3.5 py-2 rounded-xl bg-[var(--color-surface)] border-2 border-amber-500/60 text-xs md:text-sm font-black">
-                                    <span className="theme-text-muted">Empacado: </span>
-                                    <span className="text-emerald-700 dark:text-emerald-400">
-                                      {prod.cantidadEmpacada}
-                                    </span>
-                                    <span className="theme-text-muted"> / Total: </span>
-                                    <span className="theme-text-main">
-                                      {prod.cantidadTotalPedido} unidades
-                                    </span>
-                                  </div>
-                                  <div className="px-3.5 py-2 rounded-xl bg-amber-500 text-slate-950 border-2 border-amber-400 text-xs md:text-sm font-black shadow-sm">
-                                    Saldo Pendiente: {prod.cantidadPendiente} unds
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* BARRA PRINCIPAL LIMPIA (SIN SOBRECARGAR): TIPO DE EMBALAJE + BOTONES RÁPIDOS + BOTONES PARA ABRIR DIVISIÓN */}
-                              <div className="flex flex-wrap items-center justify-between gap-3 bg-[var(--color-surface)] p-3.5 rounded-2xl border-2 border-[var(--color-border)]">
-                                <div className="flex flex-wrap items-center gap-3">
-                                  <div>
-                                    <label className="block text-xs font-black uppercase theme-text-muted mb-1">
-                                      Tipo de Embalaje
-                                    </label>
-                                    <select
-                                      value={calc.tipoEmpaque}
-                                      onChange={(e) =>
-                                        updateItemCalc(prod.itemKey, {
-                                          tipoEmpaque: e.target.value
-                                        })
-                                      }
-                                      className="bg-[var(--color-base)] border-2 border-[var(--color-border)] rounded-xl px-3 py-2 text-sm font-black theme-text-main cursor-pointer"
-                                    >
-                                      <option value="Paquete">Paquete</option>
-                                      <option value="Guacal">Guacal</option>
-                                      <option value="Caja">Caja</option>
-                                      <option value="Estiba">Estiba</option>
-                                    </select>
-                                  </div>
-
-                                  <div>
-                                    <label className="block text-xs font-black uppercase theme-text-muted mb-1">
-                                      Nota / Observación (Opcional)
-                                    </label>
-                                    <input
-                                      type="text"
-                                      value={calc.observaciones}
-                                      onChange={(e) =>
-                                        updateItemCalc(prod.itemKey, {
-                                          observaciones: e.target.value
-                                        })
-                                      }
-                                      placeholder="Ej. Frágil / Con herrajes..."
-                                      className="bg-[var(--color-base)] border-2 border-[var(--color-border)] rounded-xl px-3.5 py-2 text-sm font-bold theme-text-main placeholder:text-slate-500 dark:placeholder:text-slate-400 w-52 md:w-64"
-                                    />
-                                  </div>
-                                </div>
-
-                                {/* BOTONES DE ACCIÓN DIRECTA (1 CLIC) */}
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleGenerateBultosForItem(prod, {
-                                        mode: 'LOTES_IGUALES',
-                                        numBultos: 1,
-                                        undsPorBulto: prod.cantidadPendiente
-                                      })
-                                    }
-                                    className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs md:text-sm uppercase flex items-center gap-2 shadow-md border-2 border-amber-300 transition-all cursor-pointer"
-                                  >
-                                    <QrCode size={17} />
-                                    <span>
-                                      📦 Empacar Todo en 1 {calc.tipoEmpaque} ({prod.cantidadPendiente} unds)
-                                    </span>
-                                  </button>
-
-                                  {prod.cantidadPendiente > 1 && prod.cantidadPendiente <= 50 && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleGenerateBultosForItem(prod, {
-                                          mode: 'LOTES_IGUALES',
-                                          numBultos: prod.cantidadPendiente,
-                                          undsPorBulto: 1
-                                        })
-                                      }
-                                      className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs md:text-sm uppercase flex items-center gap-2 shadow-md border-2 border-indigo-400 transition-all cursor-pointer"
-                                    >
-                                      <SplitSquareVertical size={17} />
-                                      <span>
-                                        ⚡ 1 {calc.tipoEmpaque} por Unidad ({prod.cantidadPendiente} bultos × 1 und)
-                                      </span>
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* BOTONES PARA HABILITAR OPCIONES DE DIVISIÓN SOLO CUANDO SE NECESITEN (ALTO CONTRASTE ESTÁTICO) */}
-                              <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                                <span className="text-xs md:text-sm font-black uppercase theme-text-main mr-1">
-                                  Opciones de División Especial:
-                                </span>
-
-                                {/* OPCIÓN 1: SEPARAR 1 PRODUCTO GRANDE EN SUBPAQUETES / PARTES */}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateItemCalc(prod.itemKey, {
-                                      openPanel:
-                                        calc.openPanel === 'SUBPAQUETES' ? null : 'SUBPAQUETES',
-                                      mode: 'SUBPAQUETES',
-                                      numSubpaquetes: calc.numSubpaquetes || 2,
-                                      unidadesParaSubpaquetes: 1
-                                    })
-                                  }
-                                  className={`px-3.5 py-2 rounded-xl text-xs md:text-sm font-black uppercase flex items-center gap-2 border-2 transition-all cursor-pointer shadow-sm ${
-                                    calc.openPanel === 'SUBPAQUETES'
-                                      ? 'bg-purple-600 text-white border-purple-300 shadow-lg'
-                                      : 'bg-purple-600/15 dark:bg-purple-950/70 text-purple-900 dark:text-purple-200 border-purple-500/70 hover:bg-purple-600 hover:text-white'
-                                  }`}
-                                >
-                                  <Boxes size={16} />
-                                  <span>
-                                    🧩 Separar Producto Grande en Subpaquetes / Partes
-                                  </span>
-                                </button>
-
-                                {/* OPCIÓN 2: SOLO SE HABILITA CUANDO EL PRODUCTO TIENE VARIAS CANTIDADES (Ej. 500 flautas -> 10 paquetes de 50) */}
-                                {prod.cantidadPendiente > 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const defaultUndsPorPaquete =
-                                        prod.cantidadPendiente >= 10
-                                          ? Math.ceil(prod.cantidadPendiente / 2)
-                                          : 1;
-                                      const defaultPaquetes = Math.max(
-                                        1,
-                                        Math.floor(prod.cantidadPendiente / defaultUndsPorPaquete)
-                                      );
-                                      updateItemCalc(prod.itemKey, {
-                                        openPanel:
-                                          calc.openPanel === 'LOTES_IGUALES'
-                                            ? null
-                                            : 'LOTES_IGUALES',
-                                        mode: 'LOTES_IGUALES',
-                                        numBultos: defaultPaquetes,
-                                        undsPorBulto: defaultUndsPorPaquete
-                                      });
-                                    }}
-                                    className={`px-3.5 py-2 rounded-xl text-xs md:text-sm font-black uppercase flex items-center gap-2 border-2 transition-all cursor-pointer shadow-sm ${
-                                      calc.openPanel === 'LOTES_IGUALES'
-                                        ? 'bg-amber-500 text-slate-950 border-amber-300 shadow-lg'
-                                        : 'bg-amber-500/20 dark:bg-amber-950/70 text-amber-950 dark:text-amber-200 border-amber-500/80 hover:bg-amber-500 hover:text-slate-950'
-                                    }`}
-                                  >
-                                    <SplitSquareVertical size={16} />
-                                    <span>
-                                      ➗ Dividir {prod.cantidadPendiente} Unidades en Varios Paquetes (Ej. X paquetes de Y unds)
-                                    </span>
-                                  </button>
-                                )}
-
-                                {/* OPCIÓN 3: AGRUPAR EN CAJA / GUACAL MIXTO */}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateItemCalc(prod.itemKey, {
-                                      openPanel:
-                                        calc.openPanel === 'AGRUPACION_MANUAL'
-                                          ? null
-                                          : 'AGRUPACION_MANUAL',
-                                      mode: 'AGRUPACION_MANUAL'
-                                    })
-                                  }
-                                  className={`px-3.5 py-2 rounded-xl text-xs md:text-sm font-black uppercase flex items-center gap-2 border-2 transition-all cursor-pointer shadow-sm ${
-                                    calc.openPanel === 'AGRUPACION_MANUAL'
-                                      ? 'bg-sky-600 text-white border-sky-300 shadow-lg'
-                                      : 'bg-sky-600/15 dark:bg-sky-950/70 text-sky-900 dark:text-sky-200 border-sky-500/70 hover:bg-sky-600 hover:text-white'
-                                  }`}
-                                >
-                                  <Layers size={16} />
-                                  <span>➕ Agrupar en Caja / Guacal Mixto</span>
-                                </button>
-                              </div>
-
-                              {/* PANEL DESPLEGABLE 1: SEPARAR 1 PRODUCTO GRANDE EN SUBPAQUETES (MUEBLE GRANDE DESARMADO) */}
-                              {calc.openPanel === 'SUBPAQUETES' && (
-                                <div className="bg-purple-500/10 dark:bg-purple-950/40 border-2 border-purple-500 rounded-2xl p-4 space-y-3 animate-in fade-in duration-150">
-                                  <div className="flex items-center justify-between">
-                                    <div className="text-sm md:text-base font-black text-purple-800 dark:text-purple-200 uppercase flex items-center gap-2">
-                                      <Boxes size={18} />
-                                      <span>
-                                        Dividir 1 Producto Grande en Múltiples Subpaquetes con QR Individual
-                                      </span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        updateItemCalc(prod.itemKey, { openPanel: null })
-                                      }
-                                      className="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-xs font-black uppercase theme-text-main hover:bg-red-600 hover:text-white cursor-pointer"
-                                    >
-                                      Ocultar ✕
-                                    </button>
-                                  </div>
-
-                                  <p className="text-xs md:text-sm font-bold theme-text-main">
-                                    Ideal cuando un mueble o estructura grande se desarma en varias partes o paquetes físicos. Se generará 1 etiqueta QR por cada subpaquete (Subpaquete 1 de N, 2 de N...).
-                                  </p>
-
-                                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
-                                    <div className="md:col-span-4">
-                                      <label className="block text-xs md:text-sm font-black uppercase text-purple-800 dark:text-purple-200 mb-1">
-                                        ¿En cuántos paquetes / partes vas a dividir este producto?
-                                      </label>
-                                      <input
-                                        type="number"
-                                        min={2}
-                                        max={50}
-                                        value={calc.numSubpaquetes ?? 2}
-                                        onChange={(e) =>
-                                          updateItemCalc(prod.itemKey, {
-                                            numSubpaquetes: e.target.value,
-                                            mode: 'SUBPAQUETES'
-                                          })
-                                        }
-                                        className="w-full bg-[var(--color-base)] border-2 border-purple-500 rounded-xl px-3.5 py-2.5 text-base font-black theme-text-main text-center"
-                                      />
-                                    </div>
-
-                                    <div className="md:col-span-4">
-                                      <label className="block text-xs md:text-sm font-black uppercase theme-text-main mb-1">
-                                        Detalle de las partes (Opcional)
-                                      </label>
-                                      <input
-                                        type="text"
-                                        value={calc.observaciones}
-                                        onChange={(e) =>
-                                          updateItemCalc(prod.itemKey, {
-                                            observaciones: e.target.value
-                                          })
-                                        }
-                                        placeholder="Ej. Base + Cuerpo + Vidrios..."
-                                        className="w-full bg-[var(--color-base)] border-2 border-[var(--color-border)] rounded-xl px-3.5 py-2.5 text-sm font-bold theme-text-main"
-                                      />
-                                    </div>
-
-                                    <div className="md:col-span-4">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleGenerateBultosForItem(prod, {
-                                            mode: 'SUBPAQUETES'
-                                          })
-                                        }
-                                        className="w-full py-3 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-sm uppercase flex items-center justify-center gap-2 shadow-lg border-2 border-purple-400 cursor-pointer"
-                                      >
-                                        <QrCode size={18} />
-                                        <span>
-                                          Generar {numSubpaquetes} Subpaquetes con QR Individual
-                                        </span>
-                                      </button>
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* PANEL DESPLEGABLE 2: DIVIDIR MUCHAS UNIDADES EN PAQUETES (Ej. 500 flautas -> 10 paquetes de 50 unds) */}
-                              {calc.openPanel === 'LOTES_IGUALES' && (
-                                <div className="bg-amber-500/10 dark:bg-amber-950/35 border-2 border-amber-500 rounded-2xl p-4 space-y-3 animate-in fade-in duration-150">
-                                  <div className="flex items-center justify-between">
-                                    <div className="text-sm md:text-base font-black text-amber-800 dark:text-amber-300 uppercase flex items-center gap-2">
-                                      <SplitSquareVertical size={18} />
-                                      <span>
-                                        Distribuir {prod.cantidadPendiente} Unidades en Paquetes (Ej. 10 paquetes de 50 unidades)
-                                      </span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        updateItemCalc(prod.itemKey, { openPanel: null })
-                                      }
-                                      className="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-xs font-black uppercase theme-text-main hover:bg-red-600 hover:text-white cursor-pointer"
-                                    >
-                                      Ocultar ✕
-                                    </button>
-                                  </div>
-
-                                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
-                                    <div className="md:col-span-4">
-                                      <label className="block text-xs md:text-sm font-black uppercase text-amber-800 dark:text-amber-300 mb-1">
-                                        ¿Cuántas unidades van en cada paquete?
-                                      </label>
-                                      <input
-                                        type="number"
-                                        min={1}
-                                        max={prod.cantidadPendiente}
-                                        value={calc.undsPorBulto}
-                                        onChange={(e) => {
-                                          const valUnds = Math.max(
-                                            1,
-                                            Math.floor(Number(e.target.value) || 1)
-                                          );
-                                          const autoPackages = Math.max(
-                                            1,
-                                            Math.floor(prod.cantidadPendiente / valUnds)
-                                          );
-                                          updateItemCalc(prod.itemKey, {
-                                            undsPorBulto: e.target.value,
-                                            numBultos: autoPackages,
-                                            mode: 'LOTES_IGUALES'
-                                          });
-                                        }}
-                                        className="w-full bg-[var(--color-base)] border-2 border-amber-500 rounded-xl px-3.5 py-2.5 text-base font-black theme-text-main text-center"
-                                      />
-                                    </div>
-
-                                    <div className="md:col-span-4">
-                                      <label className="block text-xs md:text-sm font-black uppercase text-amber-800 dark:text-amber-300 mb-1">
-                                        Cantidad de Paquetes a Generar
-                                      </label>
-                                      <input
-                                        type="number"
-                                        min={1}
-                                        max={prod.cantidadPendiente}
-                                        value={calc.numBultos}
-                                        onChange={(e) =>
-                                          updateItemCalc(prod.itemKey, {
-                                            numBultos: e.target.value,
-                                            mode: 'LOTES_IGUALES'
-                                          })
-                                        }
-                                        className="w-full bg-[var(--color-base)] border-2 border-amber-500 rounded-xl px-3.5 py-2.5 text-base font-black theme-text-main text-center"
-                                      />
-                                    </div>
-
-                                    <div className="md:col-span-4">
-                                      <button
-                                        type="button"
-                                        disabled={!isValidMath}
-                                        onClick={() =>
-                                          handleGenerateBultosForItem(prod, {
-                                            mode: 'LOTES_IGUALES'
-                                          })
-                                        }
-                                        className={`w-full py-3 px-4 rounded-xl font-black text-sm uppercase flex items-center justify-center gap-2 shadow-lg border-2 transition-all ${
-                                          isValidMath
-                                            ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 border-amber-300 cursor-pointer'
-                                            : 'bg-red-950/80 border-red-500 text-red-200 cursor-not-allowed'
-                                        }`}
-                                      >
-                                        <QrCode size={18} />
-                                        <span>
-                                          Generar {numBultos}{' '}
-                                          {numBultos === 1 ? 'Paquete' : 'Paquetes'} de{' '}
-                                          {undsPorBulto} unds ({totalUnitsToAssign} unds)
-                                        </span>
-                                      </button>
-                                    </div>
-                                  </div>
-
-                                  <div className="text-xs md:text-sm font-bold px-1">
-                                    {exceedsBalance ? (
-                                      <span className="text-red-600 dark:text-red-400 font-black flex items-center gap-1.5">
-                                        <AlertTriangle size={16} />
-                                        Intentas asignar {totalUnitsToAssign} unidades ({numBultos} ×{' '}
-                                        {undsPorBulto}), pero el saldo disponible es de{' '}
-                                        {prod.cantidadPendiente} unidades.
-                                      </span>
-                                    ) : (
-                                      <span className="theme-text-main">
-                                        Resultado: Se crearán{' '}
-                                        <strong className="text-amber-700 dark:text-amber-400">
-                                          {numBultos} paquetes independientes con QR único
-                                        </strong>
-                                        , cada uno con{' '}
-                                        <strong className="text-emerald-700 dark:text-emerald-400">
-                                          {undsPorBulto} de {prod.cantidadTotalPedido} unidades
-                                        </strong>
-                                        . Saldo restante tras aplicar:{' '}
-                                        <strong>
-                                          {prod.cantidadPendiente - totalUnitsToAssign} unidades
-                                        </strong>
-                                        .
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* PANEL DESPLEGABLE 3: AGRUPACIÓN MANUAL EN CAJA MIXTA */}
-                              {calc.openPanel === 'AGRUPACION_MANUAL' && (
-                                <div className="bg-sky-500/10 dark:bg-sky-950/35 border-2 border-sky-500 rounded-2xl p-4 space-y-3 animate-in fade-in duration-150">
-                                  <div className="flex items-center justify-between">
-                                    <div className="text-sm md:text-base font-black text-sky-800 dark:text-sky-300 uppercase flex items-center gap-2">
-                                      <Layers size={18} />
-                                      <span>
-                                        Agrupar Unidades en Caja / Guacal Mixto con Otros Productos
-                                      </span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        updateItemCalc(prod.itemKey, { openPanel: null })
-                                      }
-                                      className="px-2.5 py-1 rounded-lg bg-[var(--color-base)] border border-[var(--color-border)] text-xs font-black uppercase theme-text-main hover:bg-red-600 hover:text-white cursor-pointer"
-                                    >
-                                      Ocultar ✕
-                                    </button>
-                                  </div>
-
-                                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
-                                    <div className="md:col-span-5">
-                                      <label className="block text-xs md:text-sm font-black uppercase text-sky-800 dark:text-sky-300 mb-1">
-                                        Destino del Empaque Manual
-                                      </label>
-                                      <select
-                                        value={calc.targetPkgId || 'NUEVO'}
-                                        onChange={(e) =>
-                                          updateItemCalc(prod.itemKey, {
-                                            targetPkgId: e.target.value,
-                                            mode: 'AGRUPACION_MANUAL'
-                                          })
-                                        }
-                                        className="w-full bg-[var(--color-base)] border-2 border-sky-500 rounded-xl px-3.5 py-2.5 text-sm font-black theme-text-main"
-                                      >
-                                        <option value="NUEVO">
-                                          + Crear Nuevo Bulto / Caja Mixta
-                                        </option>
-                                        {(activePackingList.packages || []).map((p, idx) => (
-                                          <option key={p.id} value={p.id}>
-                                            Agregar a {p.codigoPaquete} (Bulto {idx + 1} —{' '}
-                                            {(p.items || []).length} ítems)
-                                          </option>
-                                        ))}
-                                      </select>
-                                    </div>
-
-                                    <div className="md:col-span-3">
-                                      <label className="block text-xs md:text-sm font-black uppercase text-sky-800 dark:text-sky-300 mb-1">
-                                        Unidades a Incluir
-                                      </label>
-                                      <input
-                                        type="number"
-                                        min={1}
-                                        max={prod.cantidadPendiente}
-                                        value={calc.manualQty}
-                                        onChange={(e) =>
-                                          updateItemCalc(prod.itemKey, {
-                                            manualQty: e.target.value,
-                                            mode: 'AGRUPACION_MANUAL'
-                                          })
-                                        }
-                                        className="w-full bg-[var(--color-base)] border-2 border-sky-500 rounded-xl px-3.5 py-2.5 text-base font-black theme-text-main text-center"
-                                      />
-                                    </div>
-
-                                    <div className="md:col-span-4">
-                                      <button
-                                        type="button"
-                                        disabled={!isValidMath}
-                                        onClick={() =>
-                                          handleGenerateBultosForItem(prod, {
-                                            mode: 'AGRUPACION_MANUAL'
-                                          })
-                                        }
-                                        className={`w-full py-3 px-4 rounded-xl font-black text-sm uppercase flex items-center justify-center gap-2 shadow-lg border-2 transition-all ${
-                                          isValidMath
-                                            ? 'bg-sky-600 hover:bg-sky-500 text-white border-sky-400 cursor-pointer'
-                                            : 'bg-red-950/80 border-red-500 text-red-200 cursor-not-allowed'
-                                        }`}
-                                      >
-                                        <Plus size={18} />
-                                        <span>
-                                          {calc.targetPkgId && calc.targetPkgId !== 'NUEVO'
-                                            ? `Incluir ${manualQty} unds en Bulto`
-                                            : `Crear Bulto Mixto (${manualQty} unds)`}
-                                        </span>
-                                      </button>
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                        {pendingEmpaqueProducts.length > visibleEmpaqueItemsLimit && (
+                    {(activeStageTab === 'ETAPA_1' || activeStageTab === 'TODAS') && (
+                      <div className="flex items-center h-8 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 focus-within:border-[#2E435B]">
+                        <Search size={13} className="text-slate-400 mr-1.5 shrink-0" />
+                        <input
+                          type="text"
+                          value={filterProductSearch}
+                          onChange={(e) => setFilterProductSearch(e.target.value)}
+                          placeholder="Filtrar producto o código..."
+                          className="bg-transparent text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none w-44 sm:w-56"
+                        />
+                        {filterProductSearch && (
                           <button
                             type="button"
-                            onClick={() => setVisibleEmpaqueItemsLimit((prev) => prev + 25)}
-                            className="w-full py-2.5 px-4 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-800 dark:text-amber-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                            onClick={() => setFilterProductSearch('')}
+                            className="text-slate-400 hover:text-rose-500 ml-1 cursor-pointer"
                           >
-                            Mostrar más productos por empacar ({pendingEmpaqueProducts.length - visibleEmpaqueItemsLimit} restantes)
+                            <X size={12} />
                           </button>
                         )}
-                      </>
+                      </div>
                     )}
-                    </div>
+
+                    {activeStageTab === 'ETAPA_2' && (
+                      <div className="flex items-center h-8 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 focus-within:border-[#2E435B]">
+                        <Search size={13} className="text-slate-400 mr-1.5 shrink-0" />
+                        <input
+                          type="text"
+                          value={pendingArrivalSearch}
+                          onChange={(e) => setPendingArrivalSearch(e.target.value)}
+                          placeholder="Buscar producto o área..."
+                          className="bg-transparent text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none w-44 sm:w-56"
+                        />
+                        {pendingArrivalSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setPendingArrivalSearch('')}
+                            className="text-slate-400 hover:text-rose-500 ml-1 cursor-pointer"
+                          >
+                            <X size={12} />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {/* SECCIÓN DE PRODUCTOS EN EMPAQUE 100% EMPACADOS LISTOS PARA TRANSFERIR A DESPACHOS */}
-                  {completedEmpaqueProductsReadyForDispatch.length > 0 && (
-                    <div className="bg-emerald-500/10 dark:bg-emerald-950/30 border-2 border-emerald-500 rounded-2xl p-5 shadow-lg">
-                      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                        <div className="flex items-center gap-2.5">
-                          <PackageCheck size={24} className="text-emerald-600 dark:text-emerald-400" />
-                          <div>
-                            <h3 className="text-base md:text-lg font-black uppercase text-emerald-800 dark:text-emerald-300">
-                              Productos con Empaque 100% Completado — Listos para Transferir a DESPACHOS ({completedEmpaqueProductsReadyForDispatch.length})
+                  {/* CONTENEDOR PRINCIPAL AMPLIO DE ETAPAS */}
+                  <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3 custom-scrollbar">
+
+                  {/* ==================================================================================== */}
+                  {/* ETAPA 1: PRODUCTOS EN ÁREA 'EMPAQUE' PENDIENTES POR ASIGNAR A BULTOS / GUACALES      */}
+                  {/* ==================================================================================== */}
+                  {(activeStageTab === 'ETAPA_1' || activeStageTab === 'TODAS') && (
+                    <div className="space-y-3">
+                      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                        <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Calculator size={15} className="text-amber-600 dark:text-amber-400" />
+                            <h3 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                              Etapa 1 · Pendientes en área Empaque ({pendingEmpaqueProducts.length})
                             </h3>
-                            <p className="text-xs md:text-sm font-bold theme-text-muted">
-                              Estos ítems ya tienen el 100% de sus unidades asignadas a bultos/QR. Transfiérelos a Despachos (En Espera).
-                            </p>
                           </div>
+                          {activeStageTab === 'TODAS' && (
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              {packingStats.totalUnidadesPendientes} unds por empacar
+                            </span>
+                          )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleTransferToDespachos(completedEmpaqueProductsReadyForDispatch)
-                          }
-                          className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs md:text-sm uppercase tracking-wider flex items-center gap-2 shadow-md border-2 border-emerald-300 cursor-pointer"
-                        >
-                          <Truck size={18} />
-                          <span>Transferir Todos a DESPACHOS (En Espera)</span>
-                        </button>
+
+                        <div className="p-3 space-y-2.5">
+                          {pendingEmpaqueProducts.length === 0 ? (
+                            <div className="p-6 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 text-center space-y-1.5">
+                              <CheckCircle size={28} className="text-emerald-600 dark:text-emerald-400 mx-auto" />
+                              <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                                No hay productos pendientes por empacar en Empaque
+                              </div>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
+                                Todos los productos ingresados al área de Empaque ya tienen sus bultos generados.
+                                {orderPanorama.pendingArrivalItems.length > 0 && (
+                                  <span className="block mt-1.5 text-rose-600 dark:text-rose-400 font-medium">
+                                    Faltan {orderPanorama.pendingArrivalItems.length} producto(s) por llegar desde otras áreas de planta.{' '}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setIsPendingArrivalExpanded(true);
+                                        setActiveStageTab('ETAPA_2');
+                                      }}
+                                      className="underline font-semibold cursor-pointer"
+                                    >
+                                      Ver Etapa 2
+                                    </button>
+                                  </span>
+                                )}
+                              </p>
+                            </div>
+                          ) : (
+                            <>
+                              {pendingEmpaqueProducts.slice(0, visibleEmpaqueItemsLimit).map((prod) => {
+                                const calc = itemCalculators[prod.itemKey] || {
+                                  openPanel: null,
+                                  mode: 'LOTES_IGUALES',
+                                  tipoEmpaque: 'Paquete',
+                                  numBultos: 1,
+                                  undsPorBulto: prod.cantidadPendiente,
+                                  numSubpaquetes: 2,
+                                  unidadesParaSubpaquetes: 1,
+                                  manualQty: prod.cantidadPendiente,
+                                  targetPkgId: 'NUEVO',
+                                  observaciones: ''
+                                };
+
+                                const numBultos = Math.max(0, Math.floor(Number(calc.numBultos) || 0));
+                                const undsPorBulto = Math.max(
+                                  0,
+                                  Math.floor(Number(calc.undsPorBulto) || 0)
+                                );
+                                const manualQty = Math.max(0, Math.floor(Number(calc.manualQty) || 0));
+                                const numSubpaquetes = Math.max(
+                                  2,
+                                  Math.floor(Number(calc.numSubpaquetes) || 2)
+                                );
+
+                                const totalUnitsToAssign =
+                                  calc.openPanel === 'SUBPAQUETES'
+                                    ? Math.max(
+                                        1,
+                                        Math.min(
+                                          prod.cantidadPendiente,
+                                          Math.floor(Number(calc.unidadesParaSubpaquetes) || 1)
+                                        )
+                                      )
+                                    : calc.openPanel === 'AGRUPACION_MANUAL'
+                                    ? manualQty
+                                    : numBultos * undsPorBulto;
+
+                                const exceedsBalance = totalUnitsToAssign > prod.cantidadPendiente;
+                                const isZeroOrInvalid = totalUnitsToAssign <= 0;
+                                const isValidMath = !exceedsBalance && !isZeroOrInvalid;
+
+                                return (
+                                  <div
+                                    key={prod.itemKey}
+                                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-3 space-y-2.5 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+                                  >
+                                    {/* FILA SUPERIOR COMPACTA */}
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                        <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#334155] border border-[#E2E8F0] dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700 tabular-nums shrink-0">
+                                          {prod.codArticulo}
+                                        </span>
+                                        <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                                          {prod.nombre}
+                                        </span>
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60 shrink-0">
+                                          <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                                          Empaque
+                                        </span>
+                                      </div>
+
+                                      <div className="flex items-center gap-2 shrink-0 text-xs tabular-nums">
+                                        <span className="text-slate-500 dark:text-slate-400">
+                                          Empacado:{' '}
+                                          <strong className="font-semibold text-slate-800 dark:text-slate-200">
+                                            {prod.cantidadEmpacada}/{prod.cantidadTotalPedido}
+                                          </strong>
+                                        </span>
+                                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] dark:bg-amber-950/45 dark:text-amber-300 dark:border-amber-800/60">
+                                          Pendiente: {prod.cantidadPendiente}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    {/* FILA INFERIOR DE CONTROLES COMPACTOS */}
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <select
+                                          aria-label="Tipo de embalaje"
+                                          value={calc.tipoEmpaque}
+                                          onChange={(e) =>
+                                            updateItemCalc(prod.itemKey, {
+                                              tipoEmpaque: e.target.value
+                                            })
+                                          }
+                                          className="h-8 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 text-xs font-medium text-slate-800 dark:text-slate-100 cursor-pointer focus:outline-none focus:border-[#2E435B]"
+                                        >
+                                          <option value="Paquete">Paquete</option>
+                                          <option value="Guacal">Guacal</option>
+                                          <option value="Caja">Caja</option>
+                                          <option value="Estiba">Estiba</option>
+                                        </select>
+
+                                        <input
+                                          type="text"
+                                          value={calc.observaciones}
+                                          onChange={(e) =>
+                                            updateItemCalc(prod.itemKey, {
+                                              observaciones: e.target.value
+                                            })
+                                          }
+                                          placeholder="Nota / observación (opcional)..."
+                                          className="h-8 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 w-44 sm:w-56 focus:outline-none focus:border-[#2E435B]"
+                                        />
+                                      </div>
+
+                                      {/* GRUPO DE BOTONES PROPORCIONADOS */}
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleGenerateBultosForItem(prod, {
+                                              mode: 'LOTES_IGUALES',
+                                              numBultos: 1,
+                                              undsPorBulto: prod.cantidadPendiente
+                                            })
+                                          }
+                                          className="h-8 px-2.5 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] text-white font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer tabular-nums"
+                                          title={`Empacar todo en 1 ${calc.tipoEmpaque}`}
+                                        >
+                                          <QrCode size={13} />
+                                          <span>Empacar todo ({prod.cantidadPendiente})</span>
+                                        </button>
+
+                                        {prod.cantidadPendiente > 1 && prod.cantidadPendiente <= 50 && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleGenerateBultosForItem(prod, {
+                                                mode: 'LOTES_IGUALES',
+                                                numBultos: prod.cantidadPendiente,
+                                                undsPorBulto: 1
+                                              })
+                                            }
+                                            className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer tabular-nums"
+                                            title={`Generar ${prod.cantidadPendiente} bultos de 1 unidad cada uno`}
+                                          >
+                                            <SplitSquareVertical size={13} />
+                                            <span>1 por und ({prod.cantidadPendiente})</span>
+                                          </button>
+                                        )}
+
+                                        {prod.cantidadPendiente > 1 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const defaultUndsPorPaquete =
+                                                prod.cantidadPendiente >= 10
+                                                  ? Math.ceil(prod.cantidadPendiente / 2)
+                                                  : 1;
+                                              const defaultPaquetes = Math.max(
+                                                1,
+                                                Math.floor(prod.cantidadPendiente / defaultUndsPorPaquete)
+                                              );
+                                              updateItemCalc(prod.itemKey, {
+                                                openPanel:
+                                                  calc.openPanel === 'LOTES_IGUALES'
+                                                    ? null
+                                                    : 'LOTES_IGUALES',
+                                                mode: 'LOTES_IGUALES',
+                                                numBultos: defaultPaquetes,
+                                                undsPorBulto: defaultUndsPorPaquete
+                                              });
+                                            }}
+                                            className={`h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                                              calc.openPanel === 'LOTES_IGUALES'
+                                                ? 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-700'
+                                                : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                                            }`}
+                                          >
+                                            <SplitSquareVertical size={13} />
+                                            <span>Fraccionar</span>
+                                          </button>
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            updateItemCalc(prod.itemKey, {
+                                              openPanel:
+                                                calc.openPanel === 'SUBPAQUETES' ? null : 'SUBPAQUETES',
+                                              mode: 'SUBPAQUETES',
+                                              numSubpaquetes: calc.numSubpaquetes || 2,
+                                              unidadesParaSubpaquetes: 1
+                                            })
+                                          }
+                                          className={`h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                                            calc.openPanel === 'SUBPAQUETES'
+                                              ? 'bg-purple-100 text-purple-900 border-purple-300 dark:bg-purple-950/60 dark:text-purple-200 dark:border-purple-700'
+                                              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                                          }`}
+                                          title="Separar un producto grande desarmado en subpaquetes con QR individual"
+                                        >
+                                          <Boxes size={13} />
+                                          <span>Subpaquetes</span>
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            updateItemCalc(prod.itemKey, {
+                                              openPanel:
+                                                calc.openPanel === 'AGRUPACION_MANUAL'
+                                                  ? null
+                                                  : 'AGRUPACION_MANUAL',
+                                              mode: 'AGRUPACION_MANUAL'
+                                            })
+                                          }
+                                          className={`h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                                            calc.openPanel === 'AGRUPACION_MANUAL'
+                                              ? 'bg-sky-100 text-sky-900 border-sky-300 dark:bg-sky-950/60 dark:text-sky-200 dark:border-sky-700'
+                                              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                                          }`}
+                                        >
+                                          <Layers size={13} />
+                                          <span>Agrupar mixto</span>
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {/* PANEL DESPLEGABLE 1: SEPARAR EN SUBPAQUETES */}
+                                    {calc.openPanel === 'SUBPAQUETES' && (
+                                      <div className="bg-purple-50/70 dark:bg-purple-950/25 border border-purple-200 dark:border-purple-800/60 rounded-xl p-3 space-y-2.5 animate-in fade-in duration-150">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <div className="text-xs font-semibold text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
+                                            <Boxes size={14} />
+                                            <span>Dividir producto en múltiples subpaquetes con QR individual</span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateItemCalc(prod.itemKey, { openPanel: null })
+                                            }
+                                            className="h-6 px-2 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-rose-600 cursor-pointer"
+                                          >
+                                            Ocultar
+                                          </button>
+                                        </div>
+
+                                        <p className="text-xs text-slate-600 dark:text-slate-300">
+                                          Se generará 1 etiqueta QR por cada parte (Subpaquete 1 de N, 2 de N...).
+                                        </p>
+
+                                        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                                          <div className="md:col-span-3">
+                                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                              Cantidad de subpaquetes
+                                            </label>
+                                            <input
+                                              type="number"
+                                              min={2}
+                                              max={50}
+                                              value={calc.numSubpaquetes ?? 2}
+                                              onChange={(e) =>
+                                                updateItemCalc(prod.itemKey, {
+                                                  numSubpaquetes: e.target.value,
+                                                  mode: 'SUBPAQUETES'
+                                                })
+                                              }
+                                              className="w-full h-8 bg-white dark:bg-slate-900 border border-purple-300 dark:border-purple-700 rounded-lg px-2.5 text-xs font-semibold text-slate-900 dark:text-slate-100 text-center tabular-nums focus:outline-none"
+                                            />
+                                          </div>
+
+                                          <div className="md:col-span-5">
+                                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                              Detalle de partes (opcional)
+                                            </label>
+                                            <input
+                                              type="text"
+                                              value={calc.observaciones}
+                                              onChange={(e) =>
+                                                updateItemCalc(prod.itemKey, {
+                                                  observaciones: e.target.value
+                                                })
+                                              }
+                                              placeholder="Ej. Base + Cuerpo + Vidrios..."
+                                              className="w-full h-8 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 text-xs text-slate-800 dark:text-slate-100 focus:outline-none"
+                                            />
+                                          </div>
+
+                                          <div className="md:col-span-4">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleGenerateBultosForItem(prod, {
+                                                  mode: 'SUBPAQUETES'
+                                                })
+                                              }
+                                              className="w-full h-8 px-3 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors tabular-nums"
+                                            >
+                                              <QrCode size={13} />
+                                              <span>Generar {numSubpaquetes} subpaquetes QR</span>
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {/* PANEL DESPLEGABLE 2: FRACCIONAR EN LOTES */}
+                                    {calc.openPanel === 'LOTES_IGUALES' && (
+                                      <div className="bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60 rounded-xl p-3 space-y-2.5 animate-in fade-in duration-150">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <div className="text-xs font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5 tabular-nums">
+                                            <SplitSquareVertical size={14} />
+                                            <span>
+                                              Fraccionar {prod.cantidadPendiente} unidades en varios bultos
+                                            </span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateItemCalc(prod.itemKey, { openPanel: null })
+                                            }
+                                            className="h-6 px-2 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-rose-600 cursor-pointer"
+                                          >
+                                            Ocultar
+                                          </button>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                                          <div className="md:col-span-4">
+                                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                              Unidades por bulto
+                                            </label>
+                                            <input
+                                              type="number"
+                                              min={1}
+                                              max={prod.cantidadPendiente}
+                                              value={calc.undsPorBulto}
+                                              onChange={(e) => {
+                                                const valUnds = Math.max(
+                                                  1,
+                                                  Math.floor(Number(e.target.value) || 1)
+                                                );
+                                                const autoPackages = Math.max(
+                                                  1,
+                                                  Math.floor(prod.cantidadPendiente / valUnds)
+                                                );
+                                                updateItemCalc(prod.itemKey, {
+                                                  undsPorBulto: e.target.value,
+                                                  numBultos: autoPackages,
+                                                  mode: 'LOTES_IGUALES'
+                                                });
+                                              }}
+                                              className="w-full h-8 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-lg px-2.5 text-xs font-semibold text-slate-900 dark:text-slate-100 text-center tabular-nums focus:outline-none"
+                                            />
+                                          </div>
+
+                                          <div className="md:col-span-4">
+                                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                              Cantidad de bultos
+                                            </label>
+                                            <input
+                                              type="number"
+                                              min={1}
+                                              max={prod.cantidadPendiente}
+                                              value={calc.numBultos}
+                                              onChange={(e) =>
+                                                updateItemCalc(prod.itemKey, {
+                                                  numBultos: e.target.value,
+                                                  mode: 'LOTES_IGUALES'
+                                                })
+                                              }
+                                              className="w-full h-8 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-lg px-2.5 text-xs font-semibold text-slate-900 dark:text-slate-100 text-center tabular-nums focus:outline-none"
+                                            />
+                                          </div>
+
+                                          <div className="md:col-span-4">
+                                            <button
+                                              type="button"
+                                              disabled={!isValidMath}
+                                              onClick={() =>
+                                                handleGenerateBultosForItem(prod, {
+                                                  mode: 'LOTES_IGUALES'
+                                                })
+                                              }
+                                              className={`w-full h-8 px-3 rounded-lg font-medium text-xs flex items-center justify-center gap-1.5 transition-colors tabular-nums ${
+                                                isValidMath
+                                                  ? 'bg-[#1E293B] hover:bg-[#0F172A] text-white cursor-pointer'
+                                                  : 'bg-rose-100 text-rose-700 border border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 cursor-not-allowed'
+                                              }`}
+                                            >
+                                              <QrCode size={13} />
+                                              <span>
+                                                Generar {numBultos} × {undsPorBulto} u ({totalUnitsToAssign} u)
+                                              </span>
+                                            </button>
+                                          </div>
+                                        </div>
+
+                                        <div className="text-xs">
+                                          {exceedsBalance ? (
+                                            <span className="text-rose-600 dark:text-rose-400 font-medium flex items-center gap-1.5">
+                                              <AlertTriangle size={14} />
+                                              Intentas asignar {totalUnitsToAssign} unidades ({numBultos} ×{' '}
+                                              {undsPorBulto}), pero el saldo disponible es de{' '}
+                                              {prod.cantidadPendiente}.
+                                            </span>
+                                          ) : (
+                                            <span className="text-slate-600 dark:text-slate-300 tabular-nums">
+                                              Se crearán{' '}
+                                              <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                                                {numBultos} bultos QR
+                                              </strong>{' '}
+                                              de {undsPorBulto} unds cada uno. Saldo restante:{' '}
+                                              <strong className="font-semibold">
+                                                {prod.cantidadPendiente - totalUnitsToAssign} unds
+                                              </strong>
+                                              .
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {/* PANEL DESPLEGABLE 3: AGRUPACIÓN MANUAL EN CAJA MIXTA */}
+                                    {calc.openPanel === 'AGRUPACION_MANUAL' && (
+                                      <div className="bg-sky-50/70 dark:bg-sky-950/25 border border-sky-200 dark:border-sky-800/60 rounded-xl p-3 space-y-2.5 animate-in fade-in duration-150">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <div className="text-xs font-semibold text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
+                                            <Layers size={14} />
+                                            <span>Agrupar en caja o guacal mixto</span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateItemCalc(prod.itemKey, { openPanel: null })
+                                            }
+                                            className="h-6 px-2 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-rose-600 cursor-pointer"
+                                          >
+                                            Ocultar
+                                          </button>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                                          <div className="md:col-span-5">
+                                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                              Destino del empaque
+                                            </label>
+                                            <select
+                                              value={calc.targetPkgId || 'NUEVO'}
+                                              onChange={(e) =>
+                                                updateItemCalc(prod.itemKey, {
+                                                  targetPkgId: e.target.value,
+                                                  mode: 'AGRUPACION_MANUAL'
+                                                })
+                                              }
+                                              className="w-full h-8 bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-700 rounded-lg px-2.5 text-xs font-medium text-slate-800 dark:text-slate-100 focus:outline-none"
+                                            >
+                                              <option value="NUEVO">
+                                                + Crear nuevo bulto / caja mixta
+                                              </option>
+                                              {(activePackingList.packages || []).map((p, idx) => (
+                                                <option key={p.id} value={p.id}>
+                                                  Agregar a {p.codigoPaquete} (Bulto {idx + 1} ·{' '}
+                                                  {(p.items || []).length} ítems)
+                                                </option>
+                                              ))}
+                                            </select>
+                                          </div>
+
+                                          <div className="md:col-span-3">
+                                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                              Unidades a incluir
+                                            </label>
+                                            <input
+                                              type="number"
+                                              min={1}
+                                              max={prod.cantidadPendiente}
+                                              value={calc.manualQty}
+                                              onChange={(e) =>
+                                                updateItemCalc(prod.itemKey, {
+                                                  manualQty: e.target.value,
+                                                  mode: 'AGRUPACION_MANUAL'
+                                                })
+                                              }
+                                              className="w-full h-8 bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-700 rounded-lg px-2.5 text-xs font-semibold text-slate-900 dark:text-slate-100 text-center tabular-nums focus:outline-none"
+                                            />
+                                          </div>
+
+                                          <div className="md:col-span-4">
+                                            <button
+                                              type="button"
+                                              disabled={!isValidMath}
+                                              onClick={() =>
+                                                handleGenerateBultosForItem(prod, {
+                                                  mode: 'AGRUPACION_MANUAL'
+                                                })
+                                              }
+                                              className={`w-full h-8 px-3 rounded-lg font-medium text-xs flex items-center justify-center gap-1.5 transition-colors tabular-nums ${
+                                                isValidMath
+                                                  ? 'bg-sky-600 hover:bg-sky-700 text-white cursor-pointer'
+                                                  : 'bg-rose-100 text-rose-700 border border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 cursor-not-allowed'
+                                              }`}
+                                            >
+                                              <Plus size={13} />
+                                              <span>
+                                                {calc.targetPkgId && calc.targetPkgId !== 'NUEVO'
+                                                  ? `Incluir ${manualQty} unds en bulto`
+                                                  : `Crear bulto mixto (${manualQty} unds)`}
+                                              </span>
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                              {pendingEmpaqueProducts.length > visibleEmpaqueItemsLimit && (
+                                <button
+                                  type="button"
+                                  onClick={() => setVisibleEmpaqueItemsLimit((prev) => prev + 25)}
+                                  className="w-full h-8 px-4 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium text-xs cursor-pointer transition-colors"
+                                >
+                                  Mostrar más productos ({pendingEmpaqueProducts.length - visibleEmpaqueItemsLimit} restantes)
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {completedEmpaqueProductsReadyForDispatch.map((item) => (
-                          <div
-                            key={item.itemKey}
-                            className="p-3.5 rounded-xl bg-[var(--color-surface)] border-2 border-emerald-500/50 flex items-center justify-between gap-3"
-                          >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-xs md:text-sm font-black px-2.5 py-0.5 rounded bg-slate-900 text-emerald-300 border border-slate-700">
-                                  {item.codArticulo}
-                                </span>
-                                <span className="text-sm font-extrabold theme-text-main truncate">
-                                  {item.nombre}
-                                </span>
-                              </div>
-                              <div className="text-xs md:text-sm text-emerald-700 dark:text-emerald-400 font-black mt-1">
-                                ✓ Empacado: {item.cantidadEmpacada} / Total:{' '}
-                                {item.cantidadTotalPedido} unidades ({item.bultosGenerados} bultos QR)
+                      {/* PRODUCTOS 100% EMPACADOS LISTOS PARA TRANSFERIR A DESPACHOS */}
+                      {completedEmpaqueProductsReadyForDispatch.length > 0 && (
+                        <div className="bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/60 rounded-xl p-3 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <PackageCheck size={16} className="text-emerald-600 dark:text-emerald-400" />
+                              <div>
+                                <h3 className="text-xs sm:text-sm font-semibold text-emerald-900 dark:text-emerald-200 tabular-nums">
+                                  Listos para transferir a Despachos ({completedEmpaqueProductsReadyForDispatch.length})
+                                </h3>
+                                <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                                  Ítems con 100% de unidades asignadas a bultos/QR.
+                                </p>
                               </div>
                             </div>
                             <button
                               type="button"
-                              onClick={() => handleTransferToDespachos([item])}
-                              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white border-2 border-emerald-400 font-black text-xs uppercase flex items-center gap-1.5 shrink-0 transition-all cursor-pointer shadow"
+                              onClick={() =>
+                                handleTransferToDespachos(completedEmpaqueProductsReadyForDispatch)
+                              }
+                              className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
                             >
-                              <span>Pasar a Despachos</span>
-                              <ArrowRight size={15} />
+                              <Truck size={14} />
+                              <span>Transferir todos a Despachos</span>
                             </button>
                           </div>
-                        ))}
-                      </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                            {completedEmpaqueProductsReadyForDispatch.map((item) => (
+                              <div
+                                key={item.itemKey}
+                                className="p-2.5 rounded-lg bg-white dark:bg-[#111827] border border-emerald-200 dark:border-emerald-800/50 flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 tabular-nums">
+                                      {item.codArticulo}
+                                    </span>
+                                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                      {item.nombre}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium mt-0.5 tabular-nums">
+                                    Empacado: {item.cantidadEmpacada}/{item.cantidadTotalPedido} unds ({item.bultosGenerados} bultos QR)
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleTransferToDespachos([item])}
+                                  className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-[11px] flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
+                                >
+                                  <span>Pasar</span>
+                                  <ArrowRight size={12} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {/* ==================================================================================== */}
-                  {/* SECCIÓN 2: PRODUCTOS DEL PEDIDO PENDIENTES POR LLEGAR A EMPAQUE Y SU ÁREA            */}
+                  {/* ETAPA 2: PRODUCTOS DEL PEDIDO PENDIENTES POR LLEGAR A EMPAQUE Y SU ÁREA EN PLANTA    */}
                   {/* ==================================================================================== */}
-                  <div
-                    className={`bg-[var(--color-surface)] border-2 rounded-2xl overflow-hidden shadow-lg transition-all ${
-                      orderPanorama.pendingArrivalItems.length > 0
-                        ? 'border-rose-500/60'
-                        : 'border-[var(--color-border)]'
-                    }`}
-                  >
-                    <div
-                      onClick={() => setIsPendingArrivalExpanded(!isPendingArrivalExpanded)}
-                      className={`px-5 py-3.5 border-b-2 border-[var(--color-border)] flex flex-wrap items-center justify-between gap-3 cursor-pointer ${
-                        orderPanorama.pendingArrivalItems.length > 0
-                          ? 'bg-rose-500/10'
-                          : 'bg-emerald-500/10'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <MapPin
-                          size={22}
-                          className={
-                            orderPanorama.pendingArrivalItems.length > 0
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : 'text-emerald-600 dark:text-emerald-400'
+                  {(activeStageTab === 'ETAPA_2' || activeStageTab === 'TODAS') && (
+                    <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                      <div
+                        onClick={() => {
+                          if (activeStageTab === 'TODAS') {
+                            setIsPendingArrivalExpanded(!isPendingArrivalExpanded);
                           }
-                        />
-                        <div>
-                          <h3 className="text-base md:text-lg font-black uppercase tracking-wider theme-text-main">
-                            2. Productos del Pedido Pendientes por Llegar a Empaque y su Ubicación en Planta ({orderPanorama.pendingArrivalItems.length} de {orderPanorama.totalOrderItemsCount})
-                          </h3>
-                          <p className="text-xs md:text-sm font-bold theme-text-muted">
+                        }}
+                        className={`px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/80 dark:bg-slate-900/60 ${
+                          activeStageTab === 'TODAS' ? 'cursor-pointer' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <MapPin
+                            size={15}
+                            className={
+                              orderPanorama.pendingArrivalItems.length > 0
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-emerald-600 dark:text-emerald-400'
+                            }
+                          />
+                          <div>
+                            <h3 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                              Etapa 2 · Pendientes por llegar a Empaque ({orderPanorama.pendingArrivalItems.length} de {orderPanorama.totalOrderItemsCount})
+                            </h3>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {orderPanorama.pendingArrivalItems.length > 0
+                                ? `Recibidos en Empaque/Despachos: ${orderPanorama.inEmpaqueOrDispatchedCount} · Faltan ${orderPanorama.pendingArrivalItems.length} producto(s) por llegar.`
+                                : `Todos los ${orderPanorama.totalOrderItemsCount} productos del Pedido #${activePackingList.pedidoNum} ya llegaron a Empaque/Despachos.`}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border tabular-nums ${
+                              orderPanorama.pendingArrivalItems.length > 0
+                                ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA] dark:bg-rose-950/45 dark:text-rose-300 dark:border-rose-800/60'
+                                : 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0] dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                orderPanorama.pendingArrivalItems.length > 0
+                                  ? 'bg-[#EF4444]'
+                                  : 'bg-[#10B981]'
+                              }`}
+                            />
                             {orderPanorama.pendingArrivalItems.length > 0
-                              ? `De los ${orderPanorama.totalOrderItemsCount} productos del Pedido #${activePackingList.pedidoNum}, ya recibiste ${orderPanorama.inEmpaqueOrDispatchedCount} en Empaque/Despachos y aún faltan ${orderPanorama.pendingArrivalItems.length} producto(s) por llegar.`
-                              : `Todos los ${orderPanorama.totalOrderItemsCount} productos del Pedido #${activePackingList.pedidoNum} ya llegaron al área de Empaque / Despachos.`}
-                          </p>
+                              ? `${orderPanorama.pendingArrivalItems.length} pendientes`
+                              : '0 pendientes en planta'}
+                          </span>
+                          {activeStageTab === 'TODAS' &&
+                            (isPendingArrivalExpanded ? (
+                              <ChevronUp size={15} className="text-slate-400" />
+                            ) : (
+                              <ChevronDown size={15} className="text-slate-400" />
+                            ))}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2.5">
-                        <span
-                          className={`px-3.5 py-1.5 rounded-xl text-xs md:text-sm font-black uppercase ${
-                            orderPanorama.pendingArrivalItems.length > 0
-                              ? 'bg-rose-600 text-white'
-                              : 'bg-emerald-500 text-slate-950'
-                          }`}
-                        >
-                          {orderPanorama.pendingArrivalItems.length > 0
-                            ? `Faltan ${orderPanorama.pendingArrivalItems.length} Prod por Llegar`
-                            : '0 Pendientes en Planta'}
-                        </span>
-                        {isPendingArrivalExpanded ? (
-                          <ChevronUp size={20} className="theme-text-muted" />
-                        ) : (
-                          <ChevronDown size={20} className="theme-text-muted" />
-                        )}
-                      </div>
-                    </div>
-
-                    {isPendingArrivalExpanded && (
-                      <div className="p-4 md:p-5 space-y-4">
-                        {orderPanorama.pendingArrivalItems.length === 0 ? (
-                          <div className="p-6 rounded-xl bg-[var(--color-base)] border-2 border-emerald-500/40 text-center">
-                            <CheckCircle size={32} className="text-emerald-600 dark:text-emerald-400 mx-auto mb-2" />
-                            <div className="text-sm md:text-base font-black uppercase text-emerald-700 dark:text-emerald-400">
-                              ¡Pedido 100% recibido en Empaque / Despachos! No quedan productos rezagados en otras áreas de la planta.
+                      {(activeStageTab === 'ETAPA_2' || isPendingArrivalExpanded) && (
+                        <div className="p-3 space-y-2.5">
+                          {orderPanorama.pendingArrivalItems.length === 0 ? (
+                            <div className="p-5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 text-center">
+                              <CheckCircle size={26} className="text-emerald-600 dark:text-emerald-400 mx-auto mb-1.5" />
+                              <div className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100">
+                                Pedido 100% recibido en Empaque / Despachos
+                              </div>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                No quedan productos rezagados en otras áreas de la planta.
+                              </p>
                             </div>
-                          </div>
-                        ) : (
-                          <>
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedPendingAreaFilter('TODAS')}
-                                  className={`px-3.5 py-2 rounded-xl text-xs md:text-sm font-black uppercase border-2 transition-all cursor-pointer ${
-                                    selectedPendingAreaFilter === 'TODAS'
-                                      ? 'bg-rose-600 text-white border-rose-400 shadow'
-                                      : 'bg-[var(--color-base)] theme-text-main border-[var(--color-border)] hover:border-rose-500'
-                                  }`}
-                                >
-                                  Todas las Áreas ({orderPanorama.pendingArrivalItems.length})
-                                </button>
-
-                                {orderPanorama.pendingByAreaList.map((areaStat) => (
+                          ) : (
+                            <>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
                                   <button
-                                    key={areaStat.area}
                                     type="button"
-                                    onClick={() => setSelectedPendingAreaFilter(areaStat.area)}
-                                    className={`px-3.5 py-2 rounded-xl text-xs md:text-sm font-black uppercase border-2 transition-all flex items-center gap-1.5 cursor-pointer ${
-                                      selectedPendingAreaFilter === areaStat.area
-                                        ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
-                                        : 'bg-[var(--color-base)] text-amber-800 dark:text-amber-300 border-amber-500/60 hover:border-amber-400'
+                                    onClick={() => setSelectedPendingAreaFilter('TODAS')}
+                                    className={`h-7 px-2.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer tabular-nums ${
+                                      selectedPendingAreaFilter === 'TODAS'
+                                        ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
+                                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
                                     }`}
                                   >
-                                    <MapPin size={15} />
-                                    <span>
-                                      {areaStat.area}: {areaStat.itemsCount} prod ({areaStat.unitsCount} unds)
-                                    </span>
+                                    Todas ({orderPanorama.pendingArrivalItems.length})
                                   </button>
-                                ))}
+
+                                  {orderPanorama.pendingByAreaList.map((areaStat) => (
+                                    <button
+                                      key={areaStat.area}
+                                      type="button"
+                                      onClick={() => setSelectedPendingAreaFilter(areaStat.area)}
+                                      className={`h-7 px-2.5 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1 cursor-pointer tabular-nums ${
+                                        selectedPendingAreaFilter === areaStat.area
+                                          ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
+                                          : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                                      }`}
+                                    >
+                                      <MapPin size={12} />
+                                      <span>
+                                        {areaStat.area}: {areaStat.itemsCount} ({areaStat.unitsCount} u)
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+
+                                {activeStageTab === 'TODAS' && (
+                                  <input
+                                    type="text"
+                                    value={pendingArrivalSearch}
+                                    onChange={(e) => setPendingArrivalSearch(e.target.value)}
+                                    placeholder="Buscar producto o área..."
+                                    className="h-7 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#2E435B]"
+                                  />
+                                )}
                               </div>
 
-                              <input
-                                type="text"
-                                value={pendingArrivalSearch}
-                                onChange={(e) => setPendingArrivalSearch(e.target.value)}
-                                placeholder="Buscar producto o área..."
-                                className="bg-[var(--color-base)] border-2 border-[var(--color-border)] rounded-xl px-3.5 py-2 text-sm font-bold theme-text-main focus:outline-none focus:border-rose-500"
-                              />
-                            </div>
-
-                            <div className="overflow-x-auto rounded-xl border-2 border-[var(--color-border)]">
-                              <table className="w-full border-collapse text-left">
-                                <thead>
-                                  <tr className="bg-[var(--color-base)] border-b-2 border-[var(--color-border)] text-xs md:text-sm font-black uppercase tracking-wider theme-text-muted">
-                                    <th className="py-3 px-4 border-r border-[var(--color-border)] w-40">
-                                      Código
-                                    </th>
-                                    <th className="py-3 px-4 border-r border-[var(--color-border)]">
-                                      Producto que Falta por Llegar a Empaque
-                                    </th>
-                                    <th className="py-3 px-4 border-r border-[var(--color-border)] w-36 text-center">
-                                      Cantidad
-                                    </th>
-                                    <th className="py-3 px-4 border-r border-[var(--color-border)] w-68">
-                                      📍 Área Actual en Planta
-                                    </th>
-                                    <th className="py-3 px-4 w-60">Estado / Seguimiento</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-[var(--color-border)] text-sm">
-                                  {filteredPendingArrivalItems.slice(0, visiblePendingArrivalLimit).map((it) => (
-                                    <tr
-                                      key={it.id}
-                                      className="hover:bg-amber-500/[0.04] transition-colors"
-                                    >
-                                      <td className="py-3 px-4 border-r border-[var(--color-border)] font-mono font-black text-amber-700 dark:text-amber-300">
-                                        {it.codArticulo}
-                                      </td>
-                                      <td className="py-3 px-4 border-r border-[var(--color-border)] font-extrabold theme-text-main">
-                                        {it.nombre}
-                                      </td>
-                                      <td className="py-3 px-4 border-r border-[var(--color-border)] text-center font-black theme-text-main">
-                                        {it.cantidad} unds
-                                      </td>
-                                      <td className="py-3 px-4 border-r border-[var(--color-border)]">
-                                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-rose-500/15 border-2 border-rose-500/50 text-rose-700 dark:text-rose-300 font-black text-xs md:text-sm uppercase">
-                                          <MapPin size={15} />
-                                          {it.areaActual}
-                                        </span>
-                                      </td>
-                                      <td className="py-3 px-4 font-bold theme-text-muted">
-                                        <div className="flex items-center gap-1.5">
-                                          <Clock size={15} className="text-amber-600 dark:text-amber-400 shrink-0" />
-                                          <span>{it.estadoDetalle}</span>
-                                        </div>
-                                      </td>
+                              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                                <table className="w-full border-collapse text-left">
+                                  <thead>
+                                    <tr className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                                      <th className="py-2 px-3 w-36">Código</th>
+                                      <th className="py-2 px-3">Producto pendiente</th>
+                                      <th className="py-2 px-3 w-28 text-center">Cantidad</th>
+                                      <th className="py-2 px-3 w-52">Área actual en planta</th>
+                                      <th className="py-2 px-3 w-52">Estado / Seguimiento</th>
                                     </tr>
-                                  ))}
-                                  {filteredPendingArrivalItems.length > visiblePendingArrivalLimit && (
-                                    <tr>
-                                      <td colSpan={5} className="p-3 text-center">
-                                        <button
-                                          type="button"
-                                          onClick={() => setVisiblePendingArrivalLimit((prev) => prev + 25)}
-                                          className="px-5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-700 dark:text-rose-300 font-black text-xs uppercase cursor-pointer transition-colors"
-                                        >
-                                          Mostrar más productos pendientes ({filteredPendingArrivalItems.length - visiblePendingArrivalLimit} restantes)
-                                        </button>
-                                      </td>
-                                    </tr>
-                                  )}
-                                </tbody>
-                              </table>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* ==================================================================================== */}
-                  {/* SECCIÓN 3: TABLA DE BULTOS FÍSICOS GENERADOS Y ETIQUETAS QR INDIVIDUALES             */}
-                  {/* ==================================================================================== */}
-                  <div className="bg-[var(--color-surface)] border-2 border-[var(--color-border)] rounded-2xl overflow-hidden shadow-lg">
-                    <div className="px-5 py-3.5 border-b-2 border-[var(--color-border)] flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <FileText size={22} className="text-emerald-600 dark:text-emerald-400" />
-                        <h3 className="text-base md:text-lg font-black uppercase tracking-wider theme-text-main">
-                          3. Bultos Físicos Generados y Códigos QR Individuales ({(activePackingList.packages || []).length} Bultos)
-                        </h3>
-                      </div>
-                      <span className="text-xs md:text-sm font-bold theme-text-muted">
-                        Cada bulto físico tiene su propio Consecutivo (Bulto X de N) y su etiqueta QR imprimible
-                      </span>
-                    </div>
-
-                    {(activePackingList.packages || []).length === 0 ? (
-                      <div className="p-8 text-center">
-                        <p className="text-base font-bold theme-text-muted">
-                          Aún no se han generado bultos para este pedido. Usa los botones de empaque en la Sección 1 arriba.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full border-collapse text-left">
-                          <thead>
-                            <tr className="bg-[var(--color-base)] border-b-2 border-[var(--color-border)] text-xs md:text-sm font-black uppercase tracking-wider theme-text-muted">
-                              <th className="py-3.5 px-4 border-r border-[var(--color-border)] w-56">
-                                Tipo y Consecutivo de Bulto
-                              </th>
-                              <th className="py-3.5 px-4 border-r border-[var(--color-border)] w-44">
-                                Código de Producto
-                              </th>
-                              <th className="py-3.5 px-4 border-r border-[var(--color-border)]">
-                                Nombre del Producto y Notas
-                              </th>
-                              <th className="py-3.5 px-4 border-r border-[var(--color-border)] w-60 text-center">
-                                Cantidad en ESTE Bulto
-                              </th>
-                              <th className="py-3.5 px-4 w-64 text-center">
-                                Etiqueta QR Individual / Acciones
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[var(--color-border)] text-sm">
-                            {(activePackingList.packages || []).slice(0, visiblePackagesLimit).map((pkg, pkgIdx) => {
-                              const items = Array.isArray(pkg.items) ? pkg.items : [];
-                              const totalPackages = (activePackingList.packages || []).length;
-                              const qrPayload = buildPackageQRText(
-                                activePackingList,
-                                pkg,
-                                pkgIdx,
-                                totalPackages
-                              );
-                              const tipoUpper = String(pkg.tipoEmpaque || 'PAQUETE').toUpperCase();
-                              const numPadded = String(pkg.consecutivo || pkgIdx + 1).padStart(
-                                2,
-                                '0'
-                              );
-
-                              return items.map((item, itemIdx) => {
-                                const isFirstItemOfPkg = itemIdx === 0;
-                                const rowSpanCount = items.length;
-                                const cantBulto =
-                                  Number(
-                                    item.cantidadMostradaBulto ??
-                                      item.cantidadEnEsteBulto ??
-                                      item.cantidadEmpacada
-                                  ) || 1;
-                                const cantTotalItem =
-                                  Number(item.cantidadTotalItem ?? item.cantidadTotalPedido) ||
-                                  cantBulto;
-
-                                return (
-                                  <tr
-                                    key={`${pkg.id}_${itemIdx}`}
-                                    className="hover:bg-amber-500/[0.04] transition-colors"
-                                  >
-                                    {isFirstItemOfPkg && (
-                                      <td
-                                        rowSpan={rowSpanCount}
-                                        className="p-4 border-r border-[var(--color-border)] align-top bg-[var(--color-base)]/40"
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                                    {filteredPendingArrivalItems.slice(0, visiblePendingArrivalLimit).map((it) => (
+                                      <tr
+                                        key={it.id}
+                                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                                       >
-                                        <div className="flex flex-col gap-2">
-                                          <div className="inline-flex items-center gap-2 flex-wrap">
-                                            <span className="px-3.5 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-black text-sm md:text-base shadow">
-                                              {tipoUpper} #{numPadded}
-                                            </span>
-                                            <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-amber-300 font-black text-xs border border-amber-500/40">
-                                              Bulto {pkgIdx + 1} de {totalPackages}
-                                            </span>
+                                        <td className="py-2 px-3 font-mono font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                                          {it.codArticulo}
+                                        </td>
+                                        <td className="py-2 px-3 font-medium text-slate-800 dark:text-slate-100">
+                                          {it.nombre}
+                                        </td>
+                                        <td className="py-2 px-3 text-center font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
+                                          {it.cantidad} unds
+                                        </td>
+                                        <td className="py-2 px-3">
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA] dark:bg-rose-950/45 dark:text-rose-300 dark:border-rose-800/60 font-medium text-[11px]">
+                                            <MapPin size={11} />
+                                            {it.areaActual}
+                                          </span>
+                                        </td>
+                                        <td className="py-2 px-3 text-slate-600 dark:text-slate-300">
+                                          <div className="flex items-center gap-1.5">
+                                            <Clock size={12} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                                            <span>{it.estadoDetalle}</span>
                                           </div>
-                                          <div className="text-xs font-mono font-bold theme-text-muted">
-                                            ID:{' '}
-                                            {pkg.codigoUnicoPedido ||
-                                              `${activePackingList.pedidoNum}-B${numPadded}`}
-                                          </div>
-                                          {pkg.observaciones && (
-                                            <div className="text-xs md:text-sm font-bold bg-amber-500/15 border border-amber-500/50 text-amber-800 dark:text-amber-300 px-2.5 py-1.5 rounded-xl mt-1">
-                                              Nota: {pkg.observaciones}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                    {filteredPendingArrivalItems.length > visiblePendingArrivalLimit && (
+                                      <tr>
+                                        <td colSpan={5} className="p-2.5 text-center">
+                                          <button
+                                            type="button"
+                                            onClick={() => setVisiblePendingArrivalLimit((prev) => prev + 25)}
+                                            className="h-7 px-3 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium text-xs cursor-pointer transition-colors"
+                                          >
+                                            Mostrar más pendientes ({filteredPendingArrivalItems.length - visiblePendingArrivalLimit} restantes)
+                                          </button>
+                                        </td>
+                                      </tr>
+                                    )}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* ==================================================================================== */}
+                  {/* ETAPA 3: BULTOS FÍSICOS GENERADOS Y CÓDIGOS QR INDIVIDUALES                          */}
+                  {/* ==================================================================================== */}
+                  {(activeStageTab === 'ETAPA_3' || activeStageTab === 'TODAS') && (
+                    <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <FileText size={15} className="text-emerald-600 dark:text-emerald-400" />
+                          <h3 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                            Etapa 3 · Bultos físicos y códigos QR ({(activePackingList.packages || []).length})
+                          </h3>
+                        </div>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Cada bulto cuenta con consecutivo (Bulto X de N) y etiqueta QR individual
+                        </span>
+                      </div>
+
+                      {(activePackingList.packages || []).length === 0 ? (
+                        <div className="p-6 text-center space-y-2">
+                          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                            Aún no se han generado bultos para este pedido. Asigna unidades desde la Etapa 1.
+                          </p>
+                          {activeStageTab === 'ETAPA_3' && pendingEmpaqueProducts.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveStageTab('ETAPA_1')}
+                              className="h-8 px-3 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] text-white text-xs font-medium cursor-pointer"
+                            >
+                              Ir a Etapa 1 ({pendingEmpaqueProducts.length} pendientes)
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full border-collapse text-left">
+                            <thead>
+                              <tr className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                                <th className="py-2 px-3 w-48">Bulto y consecutivo</th>
+                                <th className="py-2 px-3 w-36">Código</th>
+                                <th className="py-2 px-3">Producto y observaciones</th>
+                                <th className="py-2 px-3 w-44 text-center">Cantidad</th>
+                                <th className="py-2 px-3 w-52 text-center">QR y acciones</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                              {(activePackingList.packages || []).slice(0, visiblePackagesLimit).map((pkg, pkgIdx) => {
+                                const items = Array.isArray(pkg.items) ? pkg.items : [];
+                                const totalPackages = (activePackingList.packages || []).length;
+                                const qrPayload = buildPackageQRText(
+                                  activePackingList,
+                                  pkg,
+                                  pkgIdx,
+                                  totalPackages
+                                );
+                                const tipoUpper = String(pkg.tipoEmpaque || 'PAQUETE').toUpperCase();
+                                const numPadded = String(pkg.consecutivo || pkgIdx + 1).padStart(
+                                  2,
+                                  '0'
+                                );
+
+                                return items.map((item, itemIdx) => {
+                                  const isFirstItemOfPkg = itemIdx === 0;
+                                  const rowSpanCount = items.length;
+                                  const cantBulto =
+                                    Number(
+                                      item.cantidadMostradaBulto ??
+                                        item.cantidadEnEsteBulto ??
+                                        item.cantidadEmpacada
+                                    ) || 1;
+                                  const cantTotalItem =
+                                    Number(item.cantidadTotalItem ?? item.cantidadTotalPedido) ||
+                                    cantBulto;
+
+                                  return (
+                                    <tr
+                                      key={`${pkg.id}_${itemIdx}`}
+                                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                                    >
+                                      {isFirstItemOfPkg && (
+                                        <td
+                                          rowSpan={rowSpanCount}
+                                          className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800 align-top bg-slate-50/40 dark:bg-slate-900/30"
+                                        >
+                                          <div className="flex flex-col gap-1">
+                                            <div className="inline-flex items-center gap-1.5 flex-wrap">
+                                              <span className="px-2 py-0.5 rounded-md bg-[#1E293B] text-white dark:bg-slate-100 dark:text-slate-900 font-semibold text-xs tabular-nums">
+                                                {tipoUpper} #{numPadded}
+                                              </span>
+                                              <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium text-[11px] tabular-nums">
+                                                {pkgIdx + 1} de {totalPackages}
+                                              </span>
                                             </div>
+                                            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                                              ID: {pkg.codigoUnicoPedido || `${activePackingList.pedidoNum}-B${numPadded}`}
+                                            </div>
+                                            {pkg.observaciones && (
+                                              <div className="text-[11px] bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 px-2 py-1 rounded-md mt-0.5">
+                                                Nota: {pkg.observaciones}
+                                              </div>
+                                            )}
+                                          </div>
+                                        </td>
+                                      )}
+
+                                      <td className="py-2.5 px-3 font-mono font-semibold text-slate-700 dark:text-slate-200 align-middle tabular-nums">
+                                        {item.codArticulo || 'S/C'}
+                                      </td>
+
+                                      <td className="py-2.5 px-3 font-medium text-slate-800 dark:text-slate-100 align-middle">
+                                        <div>{item.nombre}</div>
+                                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                          {item.subpaqueteLabel && (
+                                            <span className="inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-purple-50 text-purple-800 border border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800/60">
+                                              {item.subpaqueteLabel}
+                                            </span>
+                                          )}
+                                          {item.transferidoADespachos ? (
+                                            <span className="inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60">
+                                              Transferido a Despachos
+                                            </span>
+                                          ) : (
+                                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                              En Empaque
+                                            </span>
                                           )}
                                         </div>
                                       </td>
-                                    )}
 
-                                    <td className="p-4 border-r border-[var(--color-border)] font-mono font-black text-sm md:text-base text-amber-700 dark:text-amber-300 align-middle">
-                                      {item.codArticulo || 'S/C'}
-                                    </td>
+                                      <td className="py-2.5 px-3 text-center align-middle">
+                                        <div className="inline-flex flex-col items-center">
+                                          <span className="px-2.5 py-0.5 rounded-full bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60 font-semibold text-xs tabular-nums">
+                                            {cantBulto} de {cantTotalItem} unds
+                                          </span>
+                                          {item.subpaqueteLabel && (
+                                            <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                              {item.subpaqueteLabel}
+                                            </span>
+                                          )}
+                                          {items.length > 1 && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleRemoveItemFromPackage(pkg.id, itemIdx)
+                                              }
+                                              className="text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:underline mt-1 cursor-pointer"
+                                            >
+                                              Quitar de este bulto
+                                            </button>
+                                          )}
+                                        </div>
+                                      </td>
 
-                                    <td className="p-4 border-r border-[var(--color-border)] font-extrabold text-sm md:text-base theme-text-main align-middle">
-                                      <div>{item.nombre}</div>
-                                      {item.subpaqueteLabel && (
-                                        <span className="inline-block mt-1 mr-2 px-2.5 py-0.5 rounded-lg text-xs font-black uppercase bg-purple-500/20 text-purple-800 dark:text-purple-300 border border-purple-500/50">
-                                          🧩 {item.subpaqueteLabel}
-                                        </span>
-                                      )}
-                                      {item.transferidoADespachos ? (
-                                        <span className="inline-block mt-1 px-2.5 py-0.5 rounded-lg text-xs font-black uppercase bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/50">
-                                          ✓ Transferido a Despachos (EN ESPERA)
-                                        </span>
-                                      ) : (
-                                        <span className="inline-block mt-1 text-xs theme-text-muted font-bold">
-                                          Origen: Área de Empaque
-                                        </span>
-                                      )}
-                                    </td>
+                                      {isFirstItemOfPkg && (
+                                        <td
+                                          rowSpan={rowSpanCount}
+                                          className="py-2.5 px-3 border-l border-slate-100 dark:border-slate-800 align-middle text-center bg-slate-50/30 dark:bg-slate-900/20"
+                                        >
+                                          <div className="flex flex-wrap items-center justify-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setQrPreviewPkg({
+                                                  pkg,
+                                                  pkgIdx,
+                                                  totalPackages,
+                                                  qrPayload
+                                                })
+                                              }
+                                              className="h-7 px-2.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer"
+                                              title="Ver e imprimir el Código QR individual de este bulto"
+                                            >
+                                              <QrCode size={13} />
+                                              <span>Ver QR</span>
+                                            </button>
 
-                                    <td className="p-4 border-r border-[var(--color-border)] text-center align-middle">
-                                      <div className="inline-flex flex-col items-center">
-                                        <span className="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 border-2 border-emerald-500/50 text-emerald-700 dark:text-emerald-400 font-black text-sm md:text-base">
-                                          {cantBulto} de {cantTotalItem} unds
-                                        </span>
-                                        <span className="text-xs theme-text-muted font-bold mt-1">
-                                          {item.subpaqueteLabel
-                                            ? item.subpaqueteLabel
-                                            : 'Contenido en este bulto'}
-                                        </span>
-                                        {items.length > 1 && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              handleRemoveItemFromPackage(pkg.id, itemIdx)
-                                            }
-                                            className="text-xs font-black text-red-600 dark:text-red-400 hover:underline mt-1.5 cursor-pointer"
-                                          >
-                                            Quitar de este bulto
-                                          </button>
-                                        )}
-                                      </div>
-                                    </td>
-
-                                    {isFirstItemOfPkg && (
-                                      <td
-                                        rowSpan={rowSpanCount}
-                                        className="p-4 align-middle text-center bg-[var(--color-base)]/20"
-                                      >
-                                        <div className="flex flex-col items-center justify-center gap-2.5">
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setQrPreviewPkg({
-                                                pkg,
-                                                pkgIdx,
-                                                totalPackages,
-                                                qrPayload
-                                              })
-                                            }
-                                            className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-slate-800 border-2 border-indigo-500/40 text-indigo-700 dark:text-indigo-300 text-xs font-black uppercase flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
-                                            title="Haz clic para ver e imprimir el Código QR individual de este bulto"
-                                          >
-                                            <QrCode size={16} />
-                                            <span>Ver QR Bulto #{numPadded}</span>
-                                          </button>
-
-                                          <div className="flex items-center gap-2">
                                             <button
                                               type="button"
                                               onClick={() => handlePrint('ROTULOS_QR', pkg)}
-                                              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white border-2 border-indigo-400 text-xs font-black uppercase flex items-center gap-1.5 transition-colors cursor-pointer shadow"
+                                              className="h-7 px-2.5 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] text-white text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer"
+                                              title="Imprimir etiqueta QR de este bulto"
                                             >
-                                              <Printer size={14} /> Etiqueta QR
+                                              <Printer size={13} />
+                                              <span>Etiqueta</span>
                                             </button>
+
                                             <button
                                               type="button"
                                               onClick={() => handleDeletePackage(pkg.id)}
-                                              className="px-2.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white border-2 border-red-400 text-xs font-black uppercase transition-colors cursor-pointer shadow"
+                                              className="h-7 w-7 rounded-lg bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-slate-500 hover:text-rose-600 border border-slate-300 dark:border-slate-700 hover:border-rose-300 flex items-center justify-center transition-colors cursor-pointer"
                                               title="Eliminar este bulto"
                                             >
-                                              <Trash2 size={14} />
+                                              <Trash2 size={13} />
                                             </button>
                                           </div>
-                                        </div>
-                                      </td>
-                                    )}
-                                  </tr>
-                                );
-                              });
-                            })}
-                            {(activePackingList.packages || []).length > visiblePackagesLimit && (
-                              <tr>
-                                <td colSpan={5} className="p-4 text-center">
-                                  <button
-                                    type="button"
-                                    onClick={() => setVisiblePackagesLimit((prev) => prev + 20)}
-                                    className="px-5 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-black text-xs uppercase cursor-pointer transition-colors"
-                                  >
-                                    Cargar más bultos ({(activePackingList.packages || []).length - visiblePackagesLimit} restantes)
-                                  </button>
-                                </td>
-                              </tr>
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
+                                        </td>
+                                      )}
+                                    </tr>
+                                  );
+                                });
+                              })}
+                              {(activePackingList.packages || []).length > visiblePackagesLimit && (
+                                <tr>
+                                  <td colSpan={5} className="p-3 text-center">
+                                    <button
+                                      type="button"
+                                      onClick={() => setVisiblePackagesLimit((prev) => prev + 20)}
+                                      className="h-8 px-4 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium text-xs cursor-pointer transition-colors"
+                                    >
+                                      Cargar más bultos ({(activePackingList.packages || []).length - visiblePackagesLimit} restantes)
+                                    </button>
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   </div>
                 </div>
               )}
@@ -4236,45 +4361,45 @@ const PackingListsModal = () => {
         {/* MODAL DE VISTA AMPLIADA DEL CÓDIGO QR DEL BULTO FÍSICO */}
         {qrPreviewPkg && activePackingList && (
           <div
-            className="fixed inset-0 bg-black/85 z-[120] flex items-center justify-center p-4"
+            className="fixed inset-0 bg-slate-900/75 z-[120] flex items-center justify-center p-4"
             onClick={() => setQrPreviewPkg(null)}
           >
             <div
-              className="bg-[var(--color-surface)] border-2 border-amber-500 rounded-3xl max-w-md w-full p-6 shadow-2xl text-center space-y-4"
+              className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-5 shadow-2xl text-center space-y-3.5"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between border-b border-[var(--color-border)] pb-3">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
                 <div className="text-left">
-                  <span className="text-xs font-black uppercase text-amber-700 dark:text-amber-400">
-                    Etiqueta QR Individual • Bulto {qrPreviewPkg.pkgIdx + 1} de{' '}
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                    Etiqueta QR individual · Bulto {qrPreviewPkg.pkgIdx + 1} de{' '}
                     {qrPreviewPkg.totalPackages}
                   </span>
-                  <h4 className="text-xl font-black theme-text-main">
-                    PEDIDO #{activePackingList.pedidoNum} • {qrPreviewPkg.pkg.codigoPaquete}
+                  <h4 className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                    Pedido #{activePackingList.pedidoNum} · {qrPreviewPkg.pkg.codigoPaquete}
                   </h4>
                 </div>
                 <button
                   type="button"
                   onClick={() => setQrPreviewPkg(null)}
-                  className="p-1.5 rounded-xl bg-[var(--color-base)] border border-[var(--color-border)] theme-text-main hover:bg-red-600 hover:text-white cursor-pointer"
+                  className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer"
                 >
-                  <X size={20} />
+                  <X size={16} />
                 </button>
               </div>
 
-              <div className="flex justify-center py-2">
+              <div className="flex justify-center py-1">
                 <QRCodeSVG
                   value={qrPreviewPkg.qrPayload}
-                  size={230}
-                  className="shadow-xl border-4 border-white"
+                  size={210}
+                  className="shadow-md border border-slate-200"
                 />
               </div>
 
-              <div className="bg-[var(--color-base)] border-2 border-[var(--color-border)] rounded-2xl p-3.5 text-left">
-                <div className="text-xs font-black uppercase text-amber-700 dark:text-amber-400 mb-1">
-                  Payload del QR (Visible al escanear este bulto físico):
+              <div className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-left">
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Payload del QR (visible al escanear este bulto):
                 </div>
-                <pre className="text-xs font-mono font-bold theme-text-main whitespace-pre-wrap leading-relaxed">
+                <pre className="text-xs font-mono text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed break-all">
                   {qrPreviewPkg.qrPayload}
                 </pre>
               </div>
@@ -4283,14 +4408,14 @@ const PackingListsModal = () => {
                 <button
                   type="button"
                   onClick={() => handlePrint('ROTULOS_QR', qrPreviewPkg.pkg)}
-                  className="flex-1 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs md:text-sm uppercase flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 h-9 px-3 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] text-white font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  <Printer size={17} /> Imprimir Etiqueta QR de este Bulto
+                  <Printer size={14} /> Imprimir etiqueta QR
                 </button>
                 <button
                   type="button"
                   onClick={() => setQrPreviewPkg(null)}
-                  className="px-4 py-3 rounded-xl bg-[var(--color-base)] border-2 border-[var(--color-border)] theme-text-main font-black text-xs md:text-sm uppercase cursor-pointer"
+                  className="h-9 px-4 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium text-xs cursor-pointer hover:bg-slate-50"
                 >
                   Cerrar
                 </button>
@@ -4302,40 +4427,40 @@ const PackingListsModal = () => {
         {/* MODAL CONFIGURADOR DE IMPRESIÓN DE EMPAQUE (ETIQUETAS TÉRMICAS 100×80 O HOJA CARTA / A4 LÁSER) */}
         {packingPrintConfig.isOpen && (
           <div
-            className="fixed inset-0 bg-black/85 z-[140] flex items-center justify-center p-3 sm:p-5 animate-fade-in"
+            className="fixed inset-0 bg-slate-900/75 z-[140] flex items-center justify-center p-3 sm:p-5 animate-fade-in"
             onClick={() => setPackingPrintConfig((prev) => ({ ...prev, isOpen: false }))}
           >
             <div
-              className="bg-white dark:bg-slate-900 border-2 border-amber-500 rounded-3xl max-w-2xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+              className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="p-5 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-2xl bg-amber-500 text-slate-950">
-                    <Printer size={22} />
+              <div className="px-4 py-3 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                    <Printer size={18} />
                   </div>
                   <div>
-                    <span className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded bg-slate-800 text-amber-400 border border-slate-700">
-                      Configuración de Impresión • Área de Empaque
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Configuración de impresión · Empaque
                     </span>
-                    <h3 className="text-base sm:text-lg font-black uppercase tracking-tight mt-0.5">
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
                       {packingPrintConfig.mode === 'ROTULOS_QR'
-                        ? 'Imprimir Etiquetas QR de Bultos (Térmica o Hoja Carta)'
-                        : 'Imprimir Lista de Empaque Oficial'}
+                        ? 'Imprimir etiquetas QR de bultos'
+                        : 'Imprimir lista de empaque'}
                     </h3>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setPackingPrintConfig((prev) => ({ ...prev, isOpen: false }))}
-                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                  className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer"
                 >
-                  <X size={20} />
+                  <X size={16} />
                 </button>
               </div>
 
               {/* Pestañas para alternar entre Etiquetas QR y Lista Completa */}
-              <div className="px-5 py-3 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-2">
+              <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() =>
@@ -4347,13 +4472,13 @@ const PackingListsModal = () => {
                       marginMm: 1.5
                     }))
                   }
-                  className={`px-4 py-2 rounded-xl text-xs font-black uppercase cursor-pointer ${
+                  className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
                     packingPrintConfig.mode === 'ROTULOS_QR'
-                      ? 'bg-amber-500 text-slate-950 shadow'
-                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700'
+                      ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                   }`}
                 >
-                  🏷️ Etiquetas QR de Bultos ({packingPrintConfig.singlePkg ? '1 Bulto' : 'Todos'})
+                  Etiquetas QR ({packingPrintConfig.singlePkg ? '1 bulto' : 'Todos'})
                 </button>
                 <button
                   type="button"
@@ -4366,21 +4491,21 @@ const PackingListsModal = () => {
                       marginMm: 8
                     }))
                   }
-                  className={`px-4 py-2 rounded-xl text-xs font-black uppercase cursor-pointer ${
+                  className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
                     packingPrintConfig.mode === 'LISTA_COMPLETA'
-                      ? 'bg-indigo-600 text-white shadow'
-                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700'
+                      ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                   }`}
                 >
-                  📄 Lista de Empaque Completa (Carta / A4)
+                  Lista de empaque completa (Carta / A4)
                 </button>
               </div>
 
-              <div className="p-5 overflow-y-auto space-y-4">
+              <div className="p-4 overflow-y-auto space-y-4">
                 {/* 1. Selector de Tipo de Hoja / Etiqueta */}
                 <div>
-                  <label className="block text-xs font-black uppercase text-slate-700 dark:text-slate-200 mb-1.5">
-                    1. Selecciona el Tipo de Papel o Etiqueta (Impresora Térmica o Láser)
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1.5">
+                    1. Tipo de papel o etiqueta (impresora térmica o láser)
                   </label>
                   <select
                     value={packingPrintConfig.presetId}
@@ -4394,23 +4519,23 @@ const PackingListsModal = () => {
                         marginMm: found?.category === 'termica' ? 1.5 : 8
                       }));
                     }}
-                    className="w-full px-3.5 py-3 rounded-xl border-2 border-amber-500 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-black outline-none cursor-pointer"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-medium outline-none cursor-pointer"
                   >
-                    <optgroup label="🏷️ Etiquetas Pequeñas (Impresora Térmica Zebra / TSC)">
+                    <optgroup label="Etiquetas pequeñas (impresora térmica Zebra / TSC)">
                       {LABEL_PAGE_PRESETS.filter((p) => p.category === 'termica').map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.label}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="📄 Hojas Estándar (Impresora Láser / Tinta)">
+                    <optgroup label="Hojas estándar (impresora láser / tinta)">
                       {LABEL_PAGE_PRESETS.filter((p) => p.category === 'hoja').map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.label}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="📐 Medida Personalizada">
+                    <optgroup label="Medida personalizada">
                       {LABEL_PAGE_PRESETS.filter((p) => p.category === 'custom').map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.label}
@@ -4421,12 +4546,12 @@ const PackingListsModal = () => {
 
                   <div className="flex flex-wrap gap-1.5 mt-2">
                     {[
-                      { id: '100x80', tag: '⭐ Térmica 100×80 mm', orient: 'landscape', m: 1.5 },
+                      { id: '100x80', tag: 'Térmica 100×80 mm', orient: 'landscape', m: 1.5 },
                       { id: '100x50', tag: 'Térmica 100×50 mm', orient: 'landscape', m: 1.5 },
                       { id: '80x50', tag: 'Térmica 80×50 mm', orient: 'landscape', m: 1.5 },
-                      { id: 'letter', tag: '📄 Hoja Carta (Láser)', orient: 'portrait', m: 8 },
+                      { id: 'letter', tag: 'Hoja Carta', orient: 'portrait', m: 8 },
                       { id: 'half_letter', tag: 'Media Carta', orient: 'landscape', m: 6 },
-                      { id: 'a4', tag: '📄 Hoja A4 (Láser)', orient: 'portrait', m: 8 }
+                      { id: 'a4', tag: 'Hoja A4', orient: 'portrait', m: 8 }
                     ].map((q) => (
                       <button
                         key={q.id}
@@ -4439,10 +4564,10 @@ const PackingListsModal = () => {
                             marginMm: q.m
                           }))
                         }
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black uppercase border cursor-pointer ${
+                        className={`h-7 px-2.5 rounded-md text-[11px] font-medium border cursor-pointer ${
                           packingPrintConfig.presetId === q.id
-                            ? 'bg-amber-500 text-slate-950 border-amber-500'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                            ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
+                            : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                         }`}
                       >
                         {q.tag}
@@ -4454,8 +4579,8 @@ const PackingListsModal = () => {
                 {/* 2. Orientación y Escala */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-black uppercase text-slate-700 dark:text-slate-200 mb-1">
-                      2. Orientación de Hoja
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">
+                      2. Orientación de hoja
                     </label>
                     <div className="grid grid-cols-2 gap-2">
                       <button
@@ -4463,33 +4588,33 @@ const PackingListsModal = () => {
                         onClick={() =>
                           setPackingPrintConfig((prev) => ({ ...prev, orientation: 'landscape' }))
                         }
-                        className={`py-2.5 px-3 rounded-xl text-xs font-black uppercase border cursor-pointer ${
+                        className={`h-8 px-3 rounded-lg text-xs font-medium border cursor-pointer ${
                           packingPrintConfig.orientation === 'landscape'
-                            ? 'bg-slate-900 text-white dark:bg-indigo-600 border-slate-900'
+                            ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
                             : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                         }`}
                       >
-                        ▭ Horizontal
+                        Horizontal
                       </button>
                       <button
                         type="button"
                         onClick={() =>
                           setPackingPrintConfig((prev) => ({ ...prev, orientation: 'portrait' }))
                         }
-                        className={`py-2.5 px-3 rounded-xl text-xs font-black uppercase border cursor-pointer ${
+                        className={`h-8 px-3 rounded-lg text-xs font-medium border cursor-pointer ${
                           packingPrintConfig.orientation === 'portrait'
-                            ? 'bg-slate-900 text-white dark:bg-indigo-600 border-slate-900'
+                            ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
                             : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                         }`}
                       >
-                        ▯ Vertical
+                        Vertical
                       </button>
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-black uppercase text-slate-700 dark:text-slate-200 mb-1">
-                      3. Escala de Impresión ({packingPrintConfig.scalePct}%)
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1 tabular-nums">
+                      3. Escala de impresión ({packingPrintConfig.scalePct}%)
                     </label>
                     <div className="flex items-center gap-2 pt-1">
                       <input
@@ -4504,14 +4629,14 @@ const PackingListsModal = () => {
                             scalePct: Number(e.target.value)
                           }))
                         }
-                        className="flex-1 accent-amber-500 cursor-pointer"
+                        className="flex-1 accent-[#1E293B] cursor-pointer"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           setPackingPrintConfig((prev) => ({ ...prev, scalePct: 100 }))
                         }
-                        className="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-xs font-black text-slate-800 dark:text-white cursor-pointer"
+                        className="h-7 px-2.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer tabular-nums"
                       >
                         100%
                       </button>
@@ -4520,20 +4645,20 @@ const PackingListsModal = () => {
                 </div>
               </div>
 
-              <div className="p-4 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="px-4 py-3 bg-slate-50 dark:bg-slate-900/60 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => setPackingPrintConfig((prev) => ({ ...prev, isOpen: false }))}
-                  className="px-5 py-2.5 rounded-xl text-xs font-black uppercase text-slate-700 dark:text-slate-200 bg-slate-200 dark:bg-slate-700 cursor-pointer"
+                  className="h-8 px-3.5 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 cursor-pointer hover:bg-slate-50"
                 >
                   Cancelar
                 </button>
                 <button
                   type="button"
                   onClick={executePackingPrint}
-                  className="px-6 py-3 rounded-xl text-xs sm:text-sm font-black uppercase bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg flex items-center gap-2 cursor-pointer"
+                  className="h-9 px-4 rounded-lg text-xs font-medium bg-[#1E293B] hover:bg-[#0F172A] text-white flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  <Printer size={18} /> Abrir Vista de Impresión y Escoger Impresora
+                  <Printer size={15} /> Abrir vista de impresión
                 </button>
               </div>
             </div>
