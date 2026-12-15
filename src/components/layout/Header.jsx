@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Sun, Moon, AlertTriangle, Truck, Menu, Bell, RefreshCw, PackageCheck, QrCode } from 'lucide-react';
+import { Sun, Moon, AlertTriangle, Truck, Menu, Bell, RefreshCw } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import { getDaysLeft, isOrderDelayed, getOrderEffectiveDeliveryDate, buildAlertsByPedidoMap } from '../../utils/helpers';
 import { showCdiBlueprintToast } from '../../utils/colorQrHelper';
-import { buildDispatchPackagesDataset } from '../../utils/dispatchAuditHelper';
 
 // Subcomponente aislado para que el temporizador de 30s no re-renderice el Header completo cada segundo
 const ManualSyncButton = React.memo(({ triggerManualDeltaSync, isSyncingOrders }) => {
@@ -55,26 +54,18 @@ const ManualSyncButton = React.memo(({ triggerManualDeltaSync, isSyncingOrders }
 const Header = () => {
   const {
     orders,
-    packingLists,
     supervisorProfile,
     isDarkMode, setIsDarkMode,
     viewFilter, setViewFilter,
     coordinationAlerts,
     setShowCoordViewModal,
     setShowReceptionModal,
-    setShowDispatchReceptionModal,
-    setScannedQrTarget,
     areaFilter,
     setIsSidebarOpen,
     triggerManualDeltaSync,
     isSyncingOrders,
     realtimeStatus
   } = useAppContext();
-
-  const pendingDispatchBultosCount = useMemo(
-    () => buildDispatchPackagesDataset(packingLists, orders).kpis.pendingCount,
-    [packingLists, orders]
-  );
 
   // Cálculo unificado O(N) con Map de alertas para evitar búsquedas repetidas O(N*M) en cada render
   const headerStats = useMemo(() => {
@@ -179,7 +170,7 @@ const Header = () => {
 
       {/* HEADER UNIFICADO — ESTILO SAAS INDUSTRIAL */}
       <header className="bg-white dark:bg-[#111827] px-2 py-2 md:px-4 md:py-2.5 transition-colors">
-        <div className="w-full flex flex-wrap items-center justify-between gap-3">
+        <div className="w-full flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 lg:gap-3">
           
           {/* LADO IZQUIERDO: MENÚ, ESCUDO DORADO /cdi-logo.png + MARCA Y PERFIL */}
           <div className="flex items-center gap-2.5 md:gap-3.5">
@@ -227,11 +218,11 @@ const Header = () => {
           </div>
           
           {/* CENTRO: PESTAÑAS SEGMENTED CONTROL SOBRIAS */}
-          <div className="flex items-center bg-[#F4F5F7] dark:bg-[#0B1120] border border-[#E2E8F0] dark:border-[#1E293B] rounded-xl p-1 shrink-0 overflow-x-auto custom-scrollbar w-full md:w-auto md:max-w-[56vw] order-last md:order-none mt-1.5 md:mt-0 gap-1">
+          <div className="flex items-center bg-[#F4F5F7] dark:bg-[#0B1120] border border-[#E2E8F0] dark:border-[#1E293B] rounded-xl p-1 shrink-0 overflow-x-auto md:overflow-x-visible custom-scrollbar w-full md:w-auto order-last md:order-none mt-1.5 md:mt-0 gap-1">
             <button
               type="button"
               onClick={() => setViewFilter('TODOS')}
-              className={`px-3 py-1.5 rounded-lg text-xs md:text-sm font-semibold transition-all shrink-0 flex items-center gap-1.5 cursor-pointer tabular-nums ${
+              className={`px-2.5 lg:px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold transition-all shrink-0 flex items-center gap-1.5 cursor-pointer tabular-nums ${
                 viewFilter === 'TODOS'
                   ? 'bg-[#1E293B] text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-300 hover:text-[#1E293B] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70'
@@ -252,7 +243,7 @@ const Header = () => {
             <button
               type="button"
               onClick={() => setViewFilter('ATRASADOS')}
-              className={`px-3 py-1.5 rounded-lg text-xs md:text-sm font-semibold transition-all shrink-0 flex items-center gap-1.5 cursor-pointer tabular-nums ${
+              className={`px-2.5 lg:px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold transition-all shrink-0 flex items-center gap-1.5 cursor-pointer tabular-nums ${
                 viewFilter === 'ATRASADOS'
                   ? 'bg-[#1E293B] text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-300 hover:text-[#1E293B] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70'
@@ -278,7 +269,7 @@ const Header = () => {
             <button
               type="button"
               onClick={() => setViewFilter('DESPACHADOS')}
-              className={`px-3 py-1.5 rounded-lg text-xs md:text-sm font-semibold transition-all shrink-0 flex items-center gap-1.5 cursor-pointer tabular-nums ${
+              className={`px-2.5 lg:px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold transition-all shrink-0 flex items-center gap-1.5 cursor-pointer tabular-nums ${
                 viewFilter === 'DESPACHADOS'
                   ? 'bg-[#1E293B] text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-300 hover:text-[#1E293B] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70'
@@ -299,40 +290,8 @@ const Header = () => {
 
             <button
               type="button"
-              onClick={() => setShowDispatchReceptionModal(true)}
-              className="px-3 py-1.5 rounded-lg text-xs md:text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-[#1E293B] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70 transition-all shrink-0 flex items-center gap-1.5 cursor-pointer tabular-nums"
-              title="Abrir Mesa de Recepción Auditada de Bultos en Despachos"
-            >
-              <PackageCheck size={14} className={pendingDispatchBultosCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'opacity-70'} />
-              <span>Recepción Bultos</span>
-              {pendingDispatchBultosCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-md text-[11px] font-bold tabular-nums bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60">
-                  {pendingDispatchBultosCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setScannedQrTarget({
-                  type: 'EMPAQUE',
-                  autoStartCamera: true,
-                  triggerSource: 'GLOBAL_SCAN'
-                });
-                setShowDispatchReceptionModal(true);
-              }}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#1E293B] text-white hover:bg-[#0F172A] transition-colors shrink-0 flex items-center gap-1.5 cursor-pointer shadow-2xs"
-              title="Escanear código QR de paquete con cámara para recibir en Despachos"
-            >
-              <QrCode size={14} className="text-[#D4AF37]" />
-              <span className="hidden sm:inline">Escanear QR Paquete</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setShowCoordViewModal(true)}
-              className="px-3 py-1.5 rounded-lg text-xs md:text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-[#1E293B] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70 transition-all shrink-0 flex items-center gap-1.5 cursor-pointer tabular-nums"
+              className="px-2.5 lg:px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-[#1E293B] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70 transition-all shrink-0 flex items-center gap-1.5 cursor-pointer tabular-nums"
             >
               {coordinationAlerts.length > 0 ? (
                 <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B] shrink-0" />
@@ -354,7 +313,7 @@ const Header = () => {
             <button
               type="button"
               onClick={() => setShowReceptionModal(true)}
-              className="px-3 py-1.5 rounded-lg text-xs md:text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-[#1E293B] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70 transition-all shrink-0 flex items-center gap-1.5 relative cursor-pointer tabular-nums"
+              className="px-2.5 lg:px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-[#1E293B] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70 transition-all shrink-0 flex items-center gap-1.5 relative cursor-pointer tabular-nums"
             >
               <Bell size={14} className={totalNotifications > 0 ? 'text-[#991B1B] dark:text-red-400' : 'opacity-70'} />
               <span>Recepciones</span>

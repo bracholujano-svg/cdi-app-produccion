@@ -33,6 +33,7 @@ const Sidebar = () => {
     setShowPlantPlannerModal,
     setShowPackingListsModal,
     setShowDispatchReceptionModal,
+    setScannedQrTarget,
     packingLists,
     orders,
     setShowQRScannerModal,
@@ -358,18 +359,46 @@ const Sidebar = () => {
                 setShowDispatchReceptionModal(true);
               }}
               className={navItemClass}
+              title="Abrir Mesa de Recepción Auditada de Bultos en Despachos"
             >
               <span className="flex items-center gap-3 min-w-0">
                 <span className={iconBoxClass}>
                   <Truck size={17} />
                 </span>
-                <span className="truncate">Despachos y Recepción</span>
+                <span className="text-[13px] leading-snug text-left">
+                  Despachos y Recepción de Bultos
+                </span>
               </span>
               {pendingDispatchReceptionCount > 0 && (
                 <span className="px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/60 shrink-0">
                   {pendingDispatchReceptionCount}
                 </span>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsSidebarOpen(false);
+                setScannedQrTarget({
+                  type: 'EMPAQUE',
+                  autoStartCamera: true,
+                  triggerSource: 'GLOBAL_SCAN'
+                });
+                setShowDispatchReceptionModal(true);
+              }}
+              className={navItemClass}
+              title="Abrir cámara para escanear QR de paquete de Empaque en Despachos"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className={iconBoxClass}>
+                  <QrCode size={17} />
+                </span>
+                <span className="truncate">Escanear QR Paquete</span>
+              </span>
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                Cámara
+              </span>
             </button>
           </div>
 
