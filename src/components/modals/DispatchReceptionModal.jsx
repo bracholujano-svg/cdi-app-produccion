@@ -7,7 +7,6 @@ import {
   QrCode,
   Camera,
   CheckCircle2,
-  Clock,
   RotateCcw,
   ChevronDown,
   ChevronUp,
@@ -45,6 +44,12 @@ const QUICK_RECEPTION_NOTES = [
   'Recibido conforme en muelle'
 ];
 
+const formatReadablePkgCode = (code = '') => {
+  const raw = String(code || '').trim();
+  if (!raw) return 'Paquete';
+  return raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
+};
+
 const DispatchReceptionModal = () => {
   const {
     supervisorProfile,
@@ -65,8 +70,7 @@ const DispatchReceptionModal = () => {
   const [isMaximized, setIsMaximized] = useState(true);
   const [isMinimized, setIsMinimized] = useState(false);
 
-  // Vistas y navegación por etapas
-  const [mainViewTab, setMainViewTab] = useState('RECEPCION'); // 'RECEPCION' | 'HISTORIAL'
+  // Navegación unificada por etapas y filtros de mesa
   const [activeStageTab, setActiveStageTab] = useState('ETAPA_1'); // 'ETAPA_1' | 'ETAPA_2' | 'ETAPA_3'
   const [isOrdersBandExpanded, setIsOrdersBandExpanded] = useState(true);
   const [selectedPedidoFilter, setSelectedPedidoFilter] = useState('TODOS');
@@ -80,7 +84,9 @@ const DispatchReceptionModal = () => {
     () => supervisorProfile?.name || 'DESPACHOS'
   );
   const [receptionNoteGlobal, setReceptionNoteGlobal] = useState('');
+  const [customNoteMode, setCustomNoteMode] = useState(false);
   const [perPkgNotes, setPerPkgNotes] = useState({});
+  const [expandedNoteKeys, setExpandedNoteKeys] = useState(() => new Set());
   const [selectedBultoKeys, setSelectedBultoKeys] = useState(() => new Set());
   const [isSubmittingReception, setIsSubmittingReception] = useState(false);
 
@@ -114,15 +120,6 @@ const DispatchReceptionModal = () => {
     () => buildDispatchPackagesDataset(packingLists, orders),
     [packingLists, orders]
   );
-
-  // Sincronizar selección cuando cambia la vista principal
-  useEffect(() => {
-    if (mainViewTab === 'HISTORIAL') {
-      setActiveStageTab('ETAPA_3');
-    } else if (activeStageTab === 'ETAPA_3') {
-      setActiveStageTab('ETAPA_1');
-    }
-  }, [mainViewTab]);
 
   // Detener cámara si se cierra o minimiza el lector
   const stopCameraScanner = useCallback(async () => {
@@ -418,6 +415,12 @@ const DispatchReceptionModal = () => {
           validPending.forEach((p) => delete next[p.bultoKey]);
           return next;
         });
+        setExpandedNoteKeys((prev) => {
+          if (prev.size === 0) return prev;
+          const next = new Set(prev);
+          validPending.forEach((p) => next.delete(p.bultoKey));
+          return next;
+        });
 
         playDispatchBeep('ok');
         const msg =
@@ -496,7 +499,6 @@ const DispatchReceptionModal = () => {
     async (qrTarget) => {
       if (!qrTarget) return;
       setIsMinimized(false);
-      setMainViewTab('RECEPCION');
       setActiveStageTab('ETAPA_1');
 
       if (qrTarget.autoStartCamera) {
@@ -749,6 +751,15 @@ const DispatchReceptionModal = () => {
     });
   };
 
+  const toggleExpandNote = (bultoKey) => {
+    setExpandedNoteKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(bultoKey)) next.delete(bultoKey);
+      else next.add(bultoKey);
+      return next;
+    });
+  };
+
   const allVisibleSelected =
     filteredPending.length > 0 &&
     filteredPending.every((p) => selectedBultoKeys.has(p.bultoKey));
@@ -853,29 +864,26 @@ const DispatchReceptionModal = () => {
             : 'w-[92vw] h-[88vh] rounded-2xl shadow-xl'
         }`}
       >
-        {/* CABECERA COMPACTA EN UNA SOLA FRANJA */}
-        <div className="bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-4 py-2.5 flex items-center justify-between gap-2.5 flex-wrap shrink-0">
-          <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+        {/* 1. CABECERA SUPERIOR ÚNICA Y COMPACTA */}
+        <div className="bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-3.5 py-2 flex items-center justify-between gap-2 flex-wrap shrink-0">
+          <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0">
-              <CDILogo heightClass="h-7 w-auto" />
-              <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block shrink-0" />
-              <h2 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              <CDILogo heightClass="h-6 w-auto" />
+              <div className="h-4 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block shrink-0" />
+              <h2 className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
                 Despachos y Recepción de Bultos
               </h2>
-              <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60">
-                Auditoría QR
-              </span>
             </div>
 
             {/* Buscador global con matchesFlexibleSearch */}
             <div className="flex items-center h-8 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 focus-within:border-[#2E435B] focus-within:ring-2 focus-within:ring-[#D4AF37]/25 transition-colors">
-              <Search size={14} className="text-slate-400 mr-1.5 shrink-0" />
+              <Search size={13} className="text-slate-400 mr-1.5 shrink-0" />
               <input
                 type="text"
                 value={globalSearch}
                 onChange={(e) => setGlobalSearch(e.target.value)}
                 placeholder="Pedido, EMP, REM, bulto, cliente o producto..."
-                className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none w-48 sm:w-64"
+                className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none w-44 sm:w-60"
               />
               {globalSearch && (
                 <button
@@ -888,11 +896,11 @@ const DispatchReceptionModal = () => {
                 </button>
               )}
             </div>
+
             {/* Botón directo de cámara QR para tabletas/celulares de muelle */}
             <button
               type="button"
               onClick={() => {
-                setMainViewTab('RECEPCION');
                 setActiveStageTab('ETAPA_1');
                 setShowCameraScanner((prev) => !prev);
               }}
@@ -909,47 +917,19 @@ const DispatchReceptionModal = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0 ml-auto">
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/90 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
-              <button
-                type="button"
-                onClick={() => setMainViewTab('RECEPCION')}
-                className={`h-7 px-2.5 rounded-md text-xs font-medium tabular-nums flex items-center gap-1.5 transition-all cursor-pointer ${
-                  mainViewTab === 'RECEPCION'
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Package size={13} />
-                <span>Mesa de Recepción ({dataset.kpis.pendingCount + dataset.kpis.receivedReadyCount})</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setMainViewTab('HISTORIAL')}
-                className={`h-7 px-2.5 rounded-md text-xs font-medium tabular-nums flex items-center gap-1.5 transition-all cursor-pointer ${
-                  mainViewTab === 'HISTORIAL'
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <History size={13} />
-                <span>Historial ({dataset.kpis.totalUnifiedHistoryCount})</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (typeof window !== 'undefined') {
-                    window.dispatchEvent(new CustomEvent('cdi-force-sync'));
-                  }
-                }}
-                title="Sincronizar cambios con planta"
-                className="h-7 px-2 rounded-md text-xs font-medium flex items-center gap-1 bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] hover:bg-emerald-100 dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60 transition-colors cursor-pointer"
-              >
-                <RotateCcw size={12} />
-                <span className="hidden xl:inline">En vivo</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('cdi-force-sync'));
+                }
+              }}
+              title="Sincronizar cambios con planta"
+              className="h-7 px-2 rounded-md text-xs font-medium flex items-center gap-1 bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] hover:bg-emerald-100 dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60 transition-colors cursor-pointer"
+            >
+              <RotateCcw size={12} />
+              <span>En vivo</span>
+            </button>
 
             <WindowControls
               isMaximized={isMaximized}
@@ -960,47 +940,123 @@ const DispatchReceptionModal = () => {
           </div>
         </div>
 
-        {/* BANDA COLAPSABLE DE PEDIDOS CON BULTOS ENTREGADOS POR EMPAQUE */}
-        <div className="bg-white/95 dark:bg-[#111827]/95 border-b border-slate-200 dark:border-slate-800 px-4 py-2 shrink-0">
-          <div className={`flex items-center justify-between ${isOrdersBandExpanded ? 'mb-1.5' : ''}`}>
+        {/* 2. NAVEGACIÓN UNIFICADA + BARRA DELGADA DE KPIs */}
+        <div className="shrink-0 bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setIsOrdersBandExpanded((prev) => !prev)}
-              className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              onClick={() => setActiveStageTab('ETAPA_1')}
+              className={`h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer border tabular-nums ${
+                activeStageTab === 'ETAPA_1'
+                  ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+              }`}
             >
-              <FolderOpen size={14} className="text-slate-500" />
-              <span className="tabular-nums">
-                Pedidos entregados por Empaque ({dataset.ordersChipsSummary.length})
-              </span>
-              {isOrdersBandExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              <Package size={13} />
+              <span>Por recibir ({filteredPending.length})</span>
             </button>
 
-            {selectedPedidoFilter !== 'TODOS' && (
-              <button
-                type="button"
-                onClick={() => setSelectedPedidoFilter('TODOS')}
-                className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 underline cursor-pointer"
-              >
-                Ver todos los pedidos
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setActiveStageTab('ETAPA_2')}
+              className={`h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer border tabular-nums ${
+                activeStageTab === 'ETAPA_2'
+                  ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+              }`}
+            >
+              <CheckCircle2 size={13} />
+              <span>Recibidos ({filteredReadyForOutput.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveStageTab('ETAPA_3')}
+              className={`h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer border tabular-nums ${
+                activeStageTab === 'ETAPA_3'
+                  ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+              }`}
+            >
+              <History size={13} />
+              <span>Historial ({filteredHistoryRows.length})</span>
+            </button>
           </div>
 
-          {isOrdersBandExpanded && (
-            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 custom-scrollbar">
+          <div className="flex flex-wrap items-center gap-1.5 tabular-nums text-xs">
+            <div className="py-1 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center gap-1.5">
+              <span className="text-slate-500 dark:text-slate-400">Entregados:</span>
+              <strong className="font-bold text-slate-900 dark:text-slate-100">
+                {dataset.kpis.totalDelivered}
+              </strong>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveStageTab('ETAPA_1')}
+              className="py-1 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-300 flex items-center gap-1.5 cursor-pointer"
+            >
+              <span className="text-slate-500 dark:text-slate-400">Por recibir:</span>
+              <strong className="font-bold text-amber-700 dark:text-amber-400">
+                {dataset.kpis.pendingCount}
+              </strong>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveStageTab('ETAPA_2')}
+              className="py-1 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 flex items-center gap-1.5 cursor-pointer"
+            >
+              <span className="text-slate-500 dark:text-slate-400">Recibidos:</span>
+              <strong className="font-bold text-emerald-700 dark:text-emerald-400">
+                {dataset.kpis.receivedReadyCount}
+              </strong>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveStageTab('ETAPA_3')}
+              title={`${dataset.kpis.dispatchedCount} bultos QR · ${dataset.kpis.historicalDispatchedCount} históricos`}
+              className="py-1 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-400 flex items-center gap-1.5 cursor-pointer"
+            >
+              <span className="text-slate-500 dark:text-slate-400">Despachados:</span>
+              <strong className="font-bold text-slate-900 dark:text-slate-100">
+                {dataset.kpis.totalDispatchedUnifiedCount}
+              </strong>
+            </button>
+
+            <div className="hidden xl:inline-flex items-center gap-1 pl-1 text-[11px] text-slate-500 dark:text-slate-400">
+              <ShieldCheck size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="truncate max-w-[140px]">{supervisorProfile?.name || 'Operador'}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* 3. BANDA DELGADA Y COLAPSABLE DE PEDIDOS ENTREGADOS POR EMPAQUE */}
+        <div className="bg-white/95 dark:bg-[#111827]/95 border-b border-slate-200 dark:border-slate-800 px-3.5 py-1.5 flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsOrdersBandExpanded((prev) => !prev)}
+            className="h-7 px-2 rounded-md text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 shrink-0 cursor-pointer tabular-nums"
+            title="Mostrar u ocultar barra de pedidos entregados por Empaque"
+          >
+            <FolderOpen size={13} className="text-slate-500 shrink-0" />
+            <span>Pedidos Empaque ({dataset.ordersChipsSummary.length})</span>
+            {isOrdersBandExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          </button>
+
+          {isOrdersBandExpanded ? (
+            <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
               <button
                 type="button"
                 onClick={() => setSelectedPedidoFilter('TODOS')}
-                className={`px-3 py-1.5 rounded-lg border text-xs transition-all flex items-center gap-1.5 shrink-0 cursor-pointer tabular-nums ${
+                className={`h-7 px-2.5 rounded-lg border text-xs font-medium transition-all flex items-center shrink-0 cursor-pointer ${
                   selectedPedidoFilter === 'TODOS'
                     ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
                     : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-slate-300'
                 }`}
               >
-                <span className="font-semibold">Todos</span>
-                <span className="text-[11px] opacity-80">
-                  {dataset.kpis.receivedReadyCount + dataset.kpis.dispatchedCount}/{dataset.kpis.totalDelivered} recibidos
-                </span>
+                Todos
               </button>
 
               {dataset.ordersChipsSummary.map((chip) => {
@@ -1013,25 +1069,16 @@ const DispatchReceptionModal = () => {
                     onClick={() =>
                       setSelectedPedidoFilter(isSelected ? 'TODOS' : chip.pedidoNum)
                     }
-                    className={`px-3 py-1.5 rounded-lg border text-xs transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+                    title={`${chip.cliente} · ${receivedOrDispatched}/${chip.totalDelivered} recibidos`}
+                    className={`h-7 px-2.5 rounded-lg border text-xs transition-all flex items-center gap-1.5 shrink-0 cursor-pointer tabular-nums ${
                       isSelected
                         ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
                         : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-slate-300'
                     }`}
                   >
-                    <span className="font-semibold tabular-nums">#{chip.pedidoNum}</span>
+                    <span className="font-semibold">#{chip.pedidoNum}</span>
                     <span
-                      className={`truncate max-w-[125px] ${
-                        isSelected
-                          ? 'text-slate-200 dark:text-slate-600'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                      title={chip.cliente}
-                    >
-                      {chip.cliente}
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[11px] font-medium tabular-nums ${
+                      className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
                         isSelected
                           ? 'bg-white/15 text-white dark:bg-slate-900/10 dark:text-slate-800'
                           : chip.pendingCount > 0
@@ -1039,184 +1086,31 @@ const DispatchReceptionModal = () => {
                           : 'bg-[#ECFDF5] text-[#065F46] dark:bg-emerald-950/60 dark:text-emerald-300'
                       }`}
                     >
-                      {receivedOrDispatched}/{chip.totalDelivered} recibidos
+                      {receivedOrDispatched}/{chip.totalDelivered}
                     </span>
                   </button>
                 );
               })}
             </div>
+          ) : (
+            selectedPedidoFilter !== 'TODOS' && (
+              <button
+                type="button"
+                onClick={() => setSelectedPedidoFilter('TODOS')}
+                className="h-7 px-2.5 rounded-lg bg-[#1E293B] text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>Filtro: #{selectedPedidoFilter}</span>
+                <X size={12} />
+              </button>
+            )
           )}
         </div>
 
-        {/* 4 TARJETAS KPI MINIMALISTAS + NAVEGACIÓN POR ETAPAS */}
-        <div className="shrink-0 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-4 py-2.5 space-y-2">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-            <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                  Bultos entregados por Empaque
-                </div>
-                <div className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
-                  {dataset.kpis.totalDelivered} bultos
-                </div>
-              </div>
-              <Package className="text-slate-400 shrink-0" size={18} />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMainViewTab('RECEPCION');
-                setActiveStageTab('ETAPA_1');
-              }}
-              className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 hover:border-amber-300 dark:hover:border-amber-700 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
-            >
-              <div className="min-w-0">
-                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                  Pendientes por recibir
-                </div>
-                <div className="text-base font-bold text-amber-700 dark:text-amber-400 tabular-nums mt-0.5">
-                  {dataset.kpis.pendingCount} bultos
-                </div>
-              </div>
-              <Clock className="text-amber-600 dark:text-amber-400 shrink-0" size={18} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMainViewTab('RECEPCION');
-                setActiveStageTab('ETAPA_2');
-              }}
-              className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 hover:border-emerald-300 dark:hover:border-emerald-700 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
-            >
-              <div className="min-w-0">
-                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                  Recibidos en Despachos
-                </div>
-                <div className="text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
-                  {dataset.kpis.receivedReadyCount} bultos
-                </div>
-              </div>
-              <CheckCircle2 className="text-emerald-600 dark:text-emerald-400 shrink-0" size={18} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMainViewTab('HISTORIAL');
-                setActiveStageTab('ETAPA_3');
-              }}
-              className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 hover:border-slate-400 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
-            >
-              <div className="min-w-0">
-                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                  Despachados / Cerrados
-                </div>
-                <div className="flex items-baseline gap-1.5 mt-0.5 flex-wrap">
-                  <span className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                    {dataset.kpis.totalDispatchedUnifiedCount}
-                  </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    ({dataset.kpis.dispatchedCount} QR · {dataset.kpis.historicalDispatchedCount} hist.)
-                  </span>
-                </div>
-              </div>
-              <Truck className="text-slate-600 dark:text-slate-300 shrink-0" size={18} />
-            </button>
-          </div>
-        </div>
-
-        {/* BARRA DE PESTAÑAS DE ETAPA (STEPPER / TABS CON CONTADOR) */}
-        <div className="shrink-0 bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 px-4 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setMainViewTab('RECEPCION');
-                setActiveStageTab('ETAPA_1');
-              }}
-              className={`h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer border ${
-                activeStageTab === 'ETAPA_1'
-                  ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
-              }`}
-            >
-              <span>Pendientes por recibir de Empaque</span>
-              <span
-                className={`px-1.5 py-0.5 rounded text-[11px] font-semibold tabular-nums ${
-                  activeStageTab === 'ETAPA_1'
-                    ? 'bg-white/20 text-white dark:bg-slate-900/15 dark:text-slate-900'
-                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                }`}
-              >
-                {filteredPending.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMainViewTab('RECEPCION');
-                setActiveStageTab('ETAPA_2');
-              }}
-              className={`h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer border ${
-                activeStageTab === 'ETAPA_2'
-                  ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
-              }`}
-            >
-              <span>Recibidos en Despachos / Listos para salida</span>
-              <span
-                className={`px-1.5 py-0.5 rounded text-[11px] font-semibold tabular-nums ${
-                  activeStageTab === 'ETAPA_2'
-                    ? 'bg-white/20 text-white dark:bg-slate-900/15 dark:text-slate-900'
-                    : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                }`}
-              >
-                {filteredReadyForOutput.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMainViewTab('HISTORIAL');
-                setActiveStageTab('ETAPA_3');
-              }}
-              className={`h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer border ${
-                activeStageTab === 'ETAPA_3'
-                  ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
-              }`}
-            >
-              <span>Historial auditado de recepciones y despachos</span>
-              <span
-                className={`px-1.5 py-0.5 rounded text-[11px] font-semibold tabular-nums ${
-                  activeStageTab === 'ETAPA_3'
-                    ? 'bg-white/20 text-white dark:bg-slate-900/15 dark:text-slate-900'
-                    : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                }`}
-              >
-                {filteredHistoryRows.length}
-              </span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-            <ShieldCheck size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>
-              Sesión activa: <strong className="text-slate-700 dark:text-slate-200">{supervisorProfile?.name || 'Operador'}</strong>
-            </span>
-          </div>
-        </div>
-
-        {/* CONTENEDOR PRINCIPAL AMPLIO DE ETAPAS */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3 custom-scrollbar">
-          {/* FEEDBACK DE ESCANEO O RECEPCIÓN */}
+        {/* CONTENEDOR OPERATIVO PRINCIPAL CON MÁXIMA ALTURA DISPONIBLE */}
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {scanFeedback && (
             <div
-              className={`px-3.5 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
+              className={`mx-3.5 mt-2 px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-2 shrink-0 ${
                 scanFeedback.type === 'ok'
                   ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0] dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60'
                   : scanFeedback.type === 'warn'
@@ -1224,20 +1118,20 @@ const DispatchReceptionModal = () => {
                   : 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA] dark:bg-rose-950/45 dark:text-rose-300 dark:border-rose-800/60'
               }`}
             >
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 {scanFeedback.type === 'ok' ? (
-                  <CheckCircle2 size={15} className="shrink-0" />
+                  <CheckCircle2 size={14} className="shrink-0" />
                 ) : (
-                  <AlertTriangle size={15} className="shrink-0" />
+                  <AlertTriangle size={14} className="shrink-0" />
                 )}
-                <span>{scanFeedback.text}</span>
+                <span className="truncate">{scanFeedback.text}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setScanFeedback(null)}
-                className="p-0.5 rounded hover:bg-black/10 cursor-pointer"
+                className="p-0.5 rounded hover:bg-black/10 cursor-pointer shrink-0"
               >
-                <X size={14} />
+                <X size={13} />
               </button>
             </div>
           )}
@@ -1246,135 +1140,134 @@ const DispatchReceptionModal = () => {
           {/* ETAPA 1: PENDIENTES POR RECIBIR DE EMPAQUE + CHULEO Y ESCÁNER QR        */}
           {/* ======================================================================== */}
           {activeStageTab === 'ETAPA_1' && (
-            <div className="space-y-3">
-              {/* PANEL DE AUDITORÍA Y ESCÁNER QR */}
-              <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2.5">
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
-                  <div className="md:col-span-3">
-                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
-                      Recibe en Despachos *
-                    </label>
-                    <div className="flex items-center h-8 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5">
-                      <UserCheck size={13} className="text-slate-400 mr-1.5 shrink-0" />
-                      <input
-                        type="text"
-                        list="cdi-despachos-supervisores"
-                        value={receiverName}
-                        onChange={(e) => setReceiverName(e.target.value)}
-                        placeholder="Nombre responsable..."
-                        className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 w-full focus:outline-none uppercase"
-                      />
-                      <datalist id="cdi-despachos-supervisores">
-                        {supervisorProfile?.name && <option value={supervisorProfile.name} />}
-                        {SUPERVISORES.map((s) => (
-                          <option key={s} value={s} />
-                        ))}
-                      </datalist>
-                    </div>
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              {/* SUB-BARRA COMPACTA DE ACCIÓN DE RECEPCIÓN EN UNA SOLA FILA */}
+              <div className="shrink-0 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-3.5 py-2 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAllVisible}
+                      disabled={filteredPending.length === 0}
+                      className="w-3.5 h-3.5 rounded accent-[#1E293B] cursor-pointer"
+                    />
+                    <span className="tabular-nums">Todo ({filteredPending.length})</span>
+                  </label>
+
+                  <div className="flex items-center h-8 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 w-36 sm:w-44 shrink-0">
+                    <UserCheck size={13} className="text-slate-400 mr-1.5 shrink-0" />
+                    <input
+                      type="text"
+                      list="cdi-despachos-supervisores"
+                      value={receiverName}
+                      onChange={(e) => setReceiverName(e.target.value)}
+                      placeholder="Recibe..."
+                      aria-label="Quién recibe en Despachos"
+                      className="bg-transparent text-xs font-medium text-slate-800 dark:text-slate-100 w-full focus:outline-none uppercase"
+                    />
+                    <datalist id="cdi-despachos-supervisores">
+                      {supervisorProfile?.name && <option value={supervisorProfile.name} />}
+                      {SUPERVISORES.map((s) => (
+                        <option key={s} value={s} />
+                      ))}
+                    </datalist>
                   </div>
 
-                  <div className="md:col-span-4">
-                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
-                      Observación / novedad de recepción (opcional)
-                    </label>
+                  {/* Selector compacto unificado de novedad */}
+                  <select
+                    value={
+                      customNoteMode
+                        ? '__CUSTOM__'
+                        : QUICK_RECEPTION_NOTES.includes(receptionNoteGlobal)
+                        ? receptionNoteGlobal
+                        : ''
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__CUSTOM__') {
+                        setCustomNoteMode(true);
+                        if (QUICK_RECEPTION_NOTES.includes(receptionNoteGlobal)) {
+                          setReceptionNoteGlobal('');
+                        }
+                      } else {
+                        setCustomNoteMode(false);
+                        setReceptionNoteGlobal(val);
+                      }
+                    }}
+                    aria-label="Novedad de recepción"
+                    className="h-8 px-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+                  >
+                    <option value="">Novedad: Sin novedad</option>
+                    {QUICK_RECEPTION_NOTES.map((noteTxt) => (
+                      <option key={noteTxt} value={noteTxt}>
+                        {noteTxt}
+                      </option>
+                    ))}
+                    <option value="__CUSTOM__">Escribir otra nota...</option>
+                  </select>
+
+                  {customNoteMode && (
                     <input
                       type="text"
                       value={receptionNoteGlobal}
                       onChange={(e) => setReceptionNoteGlobal(e.target.value)}
-                      placeholder="Ej. Embalaje intacto, caja golpeada, falta rótulo..."
-                      className="w-full h-8 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#2E435B]"
+                      placeholder="Detalle novedad..."
+                      className="h-8 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 w-40 sm:w-48 focus:outline-none focus:border-[#2E435B]"
                     />
-                  </div>
+                  )}
 
-                  <div className="md:col-span-5">
-                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
-                      Escáner QR de bulto (pistola USB / código ej. 64006-B01)
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      <div className="flex-1 flex items-center h-8 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 focus-within:border-[#2E435B] focus-within:ring-2 focus-within:ring-[#D4AF37]/20">
-                        <QrCode size={14} className="text-slate-500 mr-1.5 shrink-0" />
-                        <input
-                          ref={qrInputRef}
-                          type="text"
-                          value={qrScanInput}
-                          onChange={(e) => setQrScanInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && qrScanInput.trim()) {
-                              e.preventDefault();
-                              handleQrScannedText(qrScanInput, 'QR_PISTOLA');
-                            }
-                          }}
-                          placeholder="Escanea etiqueta QR y presiona Enter..."
-                          className="bg-transparent text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 w-full focus:outline-none"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleQrScannedText(qrScanInput, 'QR_PISTOLA')}
-                        disabled={!qrScanInput.trim() || isSubmittingReception}
-                        className="h-8 px-2.5 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] disabled:opacity-40 text-white text-xs font-medium cursor-pointer shrink-0"
-                      >
-                        Recibir QR
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowCameraScanner((prev) => !prev)}
-                        className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1 cursor-pointer shrink-0 ${
-                          showCameraScanner
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-50'
-                        }`}
-                        title="Activar lector QR con cámara"
-                      >
-                        <Camera size={13} />
-                        <span>Cámara</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Chips rápidos de novedad + barra de chuleo masivo */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">Novedad rápida:</span>
-                    {QUICK_RECEPTION_NOTES.map((noteTxt) => (
-                      <button
-                        key={noteTxt}
-                        type="button"
-                        onClick={() => setReceptionNoteGlobal(noteTxt)}
-                        className={`h-6 px-2 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
-                          receptionNoteGlobal === noteTxt
-                            ? 'bg-[#1E293B] text-white border-[#1E293B] dark:bg-slate-100 dark:text-slate-900'
-                            : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                        }`}
-                      >
-                        {noteTxt}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                  {/* Escáner QR Pistola USB / Código */}
+                  <div className="flex items-center gap-1 flex-1 min-w-[200px]">
+                    <div className="flex-1 flex items-center h-8 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 focus-within:border-[#2E435B] focus-within:ring-2 focus-within:ring-[#D4AF37]/20">
+                      <QrCode size={13} className="text-slate-500 mr-1.5 shrink-0" />
                       <input
-                        type="checkbox"
-                        checked={allVisibleSelected}
-                        onChange={toggleSelectAllVisible}
-                        disabled={filteredPending.length === 0}
-                        className="w-3.5 h-3.5 rounded accent-[#1E293B] cursor-pointer"
+                        ref={qrInputRef}
+                        type="text"
+                        value={qrScanInput}
+                        onChange={(e) => setQrScanInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && qrScanInput.trim()) {
+                            e.preventDefault();
+                            handleQrScannedText(qrScanInput, 'QR_PISTOLA');
+                          }
+                        }}
+                        placeholder="Escáner QR (ej. 64077-B01) + Enter"
+                        className="bg-transparent text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 w-full focus:outline-none"
                       />
-                      <span>Seleccionar visibles ({filteredPending.length})</span>
-                    </label>
-
+                    </div>
                     <button
                       type="button"
-                      disabled={selectedPendingObjects.length === 0 || isSubmittingReception}
-                      onClick={() => confirmPackagesReception(selectedPendingObjects, 'MANUAL_MASIVO')}
-                      className="h-8 px-3 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums"
+                      onClick={() => handleQrScannedText(qrScanInput, 'QR_PISTOLA')}
+                      disabled={!qrScanInput.trim() || isSubmittingReception}
+                      className="h-8 px-2.5 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] disabled:opacity-40 text-white text-xs font-medium cursor-pointer shrink-0"
                     >
-                      <CheckCircle2 size={14} />
-                      <span>Confirmar recepción ({selectedPendingObjects.length})</span>
+                      QR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCameraScanner((prev) => !prev)}
+                      className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1 cursor-pointer shrink-0 ${
+                        showCameraScanner
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-50'
+                      }`}
+                      title="Activar lector QR con cámara"
+                    >
+                      <Camera size={13} />
+                      <span className="hidden sm:inline">Cámara</span>
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    disabled={selectedPendingObjects.length === 0 || isSubmittingReception}
+                    onClick={() => confirmPackagesReception(selectedPendingObjects, 'MANUAL_MASIVO')}
+                    className="h-8 px-3 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums ml-auto shrink-0"
+                  >
+                    <CheckCircle2 size={13} />
+                    <span>Confirmar ({selectedPendingObjects.length})</span>
+                  </button>
                 </div>
 
                 {/* Panel desplegable de Cámara QR */}
@@ -1382,14 +1275,14 @@ const DispatchReceptionModal = () => {
                   <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center gap-3">
                     <div
                       id="cdi-dispatch-qr-reader"
-                      className="w-60 h-60 rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-black shrink-0"
+                      className="w-52 h-52 rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-black shrink-0"
                     />
                     <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">
                         Lector de cámara activo
                       </div>
                       <p>
-                        Apunta la cámara hacia el código QR de la etiqueta del bulto. El bulto se validará y quedará recibido de forma automática sin permitir duplicados.
+                        Apunta la cámara hacia el código QR de la etiqueta del bulto. El bulto quedará recibido de forma automática sin duplicados.
                       </p>
                       {cameraError && (
                         <p className="text-rose-600 dark:text-rose-400 font-medium">{cameraError}</p>
@@ -1404,188 +1297,177 @@ const DispatchReceptionModal = () => {
                     </div>
                   </div>
                 )}
-              </div>
 
-              {/* TARJETA DESTACADA DE PAQUETE ESCANEADO DESDE APP PRINCIPAL */}
-              {focusedPendingPkg && (
-                <div className="bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-700 rounded-xl p-3 space-y-2 shadow-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-600 text-white">
-                        <QrCode size={12} /> Paquete QR escaneado
+                {/* Banda compacta de paquete ubicado por escaneo directo */}
+                {focusedPendingPkg && (
+                  <div className="px-3 py-2 rounded-lg bg-emerald-50/90 dark:bg-emerald-950/35 border border-emerald-300 dark:border-emerald-700 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 flex-wrap min-w-0">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-600 text-white shrink-0">
+                        <QrCode size={12} /> Paquete QR
                       </span>
-                      <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                        Pedido #{focusedPendingPkg.pedidoNum} · {focusedPendingPkg.codigoPaquete}
+                      <span className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                        Pedido #{focusedPendingPkg.pedidoNum} · {formatReadablePkgCode(focusedPendingPkg.codigoPaquete)}
                       </span>
-                      <span className="text-xs text-slate-600 dark:text-slate-300">
-                        {focusedPendingPkg.cliente}
+                      <span className="text-slate-600 dark:text-slate-300 truncate max-w-[260px]">
+                        {focusedPendingPkg.productosResumen}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         autoFocus
                         disabled={isSubmittingReception}
                         onClick={() => confirmPackagesReception([focusedPendingPkg], 'QR_ESCANEO_DIRECTO')}
-                        className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                        className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1 cursor-pointer"
                       >
-                        <CheckCircle2 size={14} />
-                        <span>Confirmar recepción de este bulto</span>
+                        <CheckCircle2 size={13} />
+                        <span>Confirmar recepción</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setFocusedScannedBultoKey(null)}
-                        className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+                        className="h-7 px-2 rounded-md bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 cursor-pointer"
                       >
                         Quitar foco
                       </button>
                     </div>
                   </div>
-                  <div className="text-xs text-slate-700 dark:text-slate-200 flex flex-wrap gap-3 tabular-nums">
-                    <span>
-                      <strong>Entrega Empaque:</strong> {focusedPendingPkg.entregadoPor} ({formatAuditDateTime(focusedPendingPkg.entregadoAt)})
-                    </span>
-                    <span>
-                      <strong>Recibe Despachos:</strong> {receiverName || supervisorProfile?.name || 'DESPACHOS'}
-                    </span>
-                    <span>
-                      <strong>Contenido:</strong> {focusedPendingPkg.productosResumen}
-                    </span>
-                  </div>
-                </div>
-              )}
+                )}
+              </div>
 
-              {/* LISTADO DE BULTOS PENDIENTES POR RECIBIR */}
-              {filteredPending.length === 0 ? (
-                <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-1.5">
-                  <CheckCircle2 size={28} className="text-emerald-600 dark:text-emerald-400 mx-auto" />
-                  <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                    No hay bultos pendientes por recibir de Empaque
+              {/* CONTENEDOR AMPLIO DE BULTOS (1-2 LÍNEAS LIMPIAS POR PAQUETE) */}
+              <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2 space-y-1.5 custom-scrollbar">
+                {filteredPending.length === 0 ? (
+                  <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-1.5">
+                    <CheckCircle2 size={28} className="text-emerald-600 dark:text-emerald-400 mx-auto" />
+                    <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                      No hay bultos pendientes por recibir de Empaque
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto">
+                      Todos los bultos entregados desde Lista de Empaque coinciden como recibidos o ya fueron despachados.
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto">
-                    Todos los bultos entregados desde Lista de Empaque coinciden como recibidos o ya fueron despachados.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {filteredPending.map((pkg) => {
+                ) : (
+                  filteredPending.map((pkg) => {
                     const isChecked = selectedBultoKeys.has(pkg.bultoKey);
                     const isFocusedQr = focusedScannedBultoKey === pkg.bultoKey;
+                    const hasCustomNote = Boolean(perPkgNotes[pkg.bultoKey]?.trim());
+                    const isNoteOpen = expandedNoteKeys.has(pkg.bultoKey);
                     return (
                       <div
                         key={pkg.bultoKey}
-                        className={`rounded-xl border p-3 transition-colors space-y-2 ${
+                        className={`rounded-lg border px-3 py-2 transition-colors ${
                           isFocusedQr
-                            ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-400 dark:border-emerald-700 ring-2 ring-emerald-500/20'
+                            ? 'bg-emerald-50/55 dark:bg-emerald-950/20 border-emerald-400 dark:border-emerald-700 ring-2 ring-emerald-500/20'
                             : isChecked
                             ? 'bg-slate-50 dark:bg-slate-800/70 border-[#1E293B] dark:border-slate-500'
                             : 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 hover:border-slate-300'
                         }`}
                       >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="flex items-start gap-2.5 min-w-0">
+                        <div className="flex items-center justify-between gap-2.5">
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
                             <input
                               type="checkbox"
                               checked={isChecked}
                               onChange={() => toggleSelectBulto(pkg.bultoKey)}
                               aria-label={`Seleccionar ${pkg.codigoPaquete} del pedido ${pkg.pedidoNum}`}
-                              className="w-4 h-4 mt-0.5 rounded accent-[#1E293B] cursor-pointer shrink-0"
+                              className="w-3.5 h-3.5 mt-0.5 rounded accent-[#1E293B] cursor-pointer shrink-0"
                             />
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                                <span className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                                   Pedido #{pkg.pedidoNum}
                                 </span>
-                                <span className="px-2 py-0.5 rounded-md bg-[#1E293B] text-white dark:bg-slate-100 dark:text-slate-900 font-semibold text-xs tabular-nums">
-                                  {pkg.codigoPaquete}
+                                <span className="px-1.5 py-0.5 rounded bg-[#1E293B] text-white dark:bg-slate-100 dark:text-slate-900 font-semibold text-[11px] tabular-nums">
+                                  {formatReadablePkgCode(pkg.codigoPaquete)} ({pkg.consecutivo}/{pkg.totalBultosPedido})
                                 </span>
-                                <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-medium tabular-nums">
-                                  {pkg.bultoPositionText}
+                                <span className="px-1.5 py-0.5 rounded font-mono text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 tabular-nums">
+                                  {pkg.codigoUnicoPedido}
                                 </span>
-                                <span className="px-1.5 py-0.5 rounded text-[11px] font-mono bg-[#F1F5F9] dark:bg-slate-800 text-[#334155] dark:text-slate-300 border border-[#E2E8F0] dark:border-slate-700 tabular-nums">
-                                  QR: {pkg.codigoUnicoPedido}
+                                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                  {pkg.numeroEmpaque} / {pkg.codigoRemision}
                                 </span>
-                                <span className="px-1.5 py-0.5 rounded text-[11px] font-mono bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 tabular-nums">
-                                  {pkg.numeroEmpaque} · {pkg.codigoRemision}
+                                <span className="text-slate-600 dark:text-slate-300 truncate max-w-[180px]" title={pkg.cliente}>
+                                  · {pkg.cliente}
                                 </span>
                               </div>
-
-                              <div className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                                {pkg.cliente}
-                              </div>
-
-                              <div className="flex flex-wrap gap-1.5 pt-0.5">
-                                {(pkg.items || []).map((it, idx) => {
-                                  const qty =
-                                    Number(
-                                      it.cantidadMostradaBulto ??
-                                        it.cantidadEnEsteBulto ??
-                                        it.cantidadEmpacada
-                                    ) || 1;
-                                  return (
-                                    <span
-                                      key={`${pkg.bultoKey}_it_${idx}`}
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[11px] text-slate-700 dark:text-slate-200"
-                                    >
-                                      <span className="font-mono font-semibold">{it.codArticulo || 'S/C'}</span>
-                                      <span className="truncate max-w-[220px]">{it.nombre}</span>
-                                      <strong className="font-semibold tabular-nums">× {qty}</strong>
-                                    </span>
-                                  );
-                                })}
+                              <div
+                                className="text-xs text-slate-600 dark:text-slate-300 truncate"
+                                title={pkg.productosResumen}
+                              >
+                                {pkg.productosResumen}
                               </div>
                             </div>
                           </div>
 
-                          <div className="text-right text-[11px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
-                            <div>
-                              Entregado por:{' '}
-                              <strong className="text-slate-700 dark:text-slate-200">
-                                {pkg.entregadoPor}
-                              </strong>
-                            </div>
-                            <div>{formatAuditDateTime(pkg.entregadoAt)}</div>
-                            <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] dark:bg-amber-950/45 dark:text-amber-300 dark:border-amber-800/60 font-medium">
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] dark:bg-amber-950/45 dark:text-amber-300 dark:border-amber-800/60 font-medium">
                               <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
                               Por recibir
                             </span>
+                            <span
+                              className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400 tabular-nums"
+                              title={`Entregado por ${pkg.entregadoPor} · ${formatAuditDateTime(pkg.entregadoAt)}`}
+                            >
+                              {formatAuditDateTime(pkg.entregadoAt)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleExpandNote(pkg.bultoKey)}
+                              className={`h-7 px-2 rounded-md text-xs font-medium border cursor-pointer transition-colors ${
+                                isNoteOpen || hasCustomNote
+                                  ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+                                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                              }`}
+                              title="Agregar o editar nota puntual de este bulto"
+                            >
+                              {hasCustomNote ? 'Nota •' : 'Nota'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSubmittingReception}
+                              onClick={() => confirmPackagesReception([pkg], 'MANUAL_INDIVIDUAL')}
+                              className="h-7 px-2.5 rounded-md bg-[#1E293B] hover:bg-[#0F172A] disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <CheckCircle2 size={12} />
+                              <span>Recibir bulto</span>
+                            </button>
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 pl-6">
-                          <input
-                            type="text"
-                            value={perPkgNotes[pkg.bultoKey] ?? ''}
-                            onChange={(e) =>
-                              setPerPkgNotes((prev) => ({
-                                ...prev,
-                                [pkg.bultoKey]: e.target.value
-                              }))
-                            }
-                            placeholder={
-                              receptionNoteGlobal
-                                ? `Usando nota general: "${receptionNoteGlobal}" (o escribe nota puntual)`
-                                : 'Novedad puntual de este bulto (opcional)...'
-                            }
-                            className="flex-1 min-w-[210px] h-8 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#2E435B]"
-                          />
-
-                          <button
-                            type="button"
-                            disabled={isSubmittingReception}
-                            onClick={() => confirmPackagesReception([pkg], 'MANUAL_INDIVIDUAL')}
-                            className="h-8 px-3 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
-                          >
-                            <CheckCircle2 size={13} />
-                            <span>Recibir bulto</span>
-                          </button>
-                        </div>
+                        {isNoteOpen && (
+                          <div className="pt-1.5 pl-6 flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={perPkgNotes[pkg.bultoKey] ?? ''}
+                              onChange={(e) =>
+                                setPerPkgNotes((prev) => ({
+                                  ...prev,
+                                  [pkg.bultoKey]: e.target.value
+                                }))
+                              }
+                              placeholder={
+                                receptionNoteGlobal
+                                  ? `Usando nota general: "${receptionNoteGlobal}" (o escribe nota puntual)`
+                                  : 'Nota puntual de recepción para este bulto...'
+                              }
+                              className="flex-1 h-7 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md px-2.5 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#2E435B]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => toggleExpandNote(pkg.bultoKey)}
+                              className="h-7 px-2 rounded-md text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 cursor-pointer"
+                            >
+                              Cerrar
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
-                  })}
-                </div>
-              )}
+                  })
+                )}
+              </div>
             </div>
           )}
 
@@ -1593,7 +1475,7 @@ const DispatchReceptionModal = () => {
           {/* ETAPA 2: RECIBIDOS EN DESPACHOS / LISTOS PARA SALIDA AL CLIENTE          */}
           {/* ======================================================================== */}
           {activeStageTab === 'ETAPA_2' && (
-            <div className="space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 space-y-2.5 custom-scrollbar">
               {readyByPedidoGroups.length === 0 ? (
                 <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-1.5">
                   <Truck size={28} className="text-slate-400 mx-auto" />
@@ -1695,7 +1577,8 @@ const DispatchReceptionModal = () => {
           {/* ETAPA 3: HISTORIAL AUDITADO DE RECEPCIONES Y DESPACHOS                   */}
           {/* ======================================================================== */}
           {activeStageTab === 'ETAPA_3' && (
-            <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 custom-scrollbar">
+              <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
               {selectedPedidoFilter !== 'TODOS' && (
                 <div className="px-4 py-2 bg-amber-50/80 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-medium text-amber-900 dark:text-amber-200 tabular-nums">
@@ -1947,6 +1830,7 @@ const DispatchReceptionModal = () => {
                     )}
                   </tbody>
                 </table>
+              </div>
               </div>
             </div>
           )}
