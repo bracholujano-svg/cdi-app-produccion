@@ -175,6 +175,7 @@ export const AppContextProvider = ({ children }) => {
   const [showDossierModal, setShowDossierModal] = useState(false);
   const [showPlantPlannerModal, setShowPlantPlannerModal] = useState(false);
   const [showPackingListsModal, setShowPackingListsModal] = useState(false);
+  const [showDispatchReceptionModal, setShowDispatchReceptionModal] = useState(false);
   const [showQualityModal, setShowQualityModal] = useState(false);
   const [showDispatchModal, setShowDispatchModal] = useState(false);
   const [dispatchOrders, setDispatchOrders] = useState([]);
@@ -308,6 +309,7 @@ export const AppContextProvider = ({ children }) => {
     showDossierModal, setShowDossierModal,
     showPlantPlannerModal, setShowPlantPlannerModal,
     showPackingListsModal, setShowPackingListsModal,
+    showDispatchReceptionModal, setShowDispatchReceptionModal,
     showQualityModal, setShowQualityModal,
     dashboardTab, setDashboardTab,
     showReportConfigModal, setShowReportConfigModal,
@@ -377,7 +379,7 @@ export const AppContextProvider = ({ children }) => {
     areaFilter, viewFilter, currentPage, gridColumns,
     isSidebarOpen, showAddModal, showRecetarioModal, showEtpSupervisorModal, showTVMonitor, recetarioMaximized,
     showCoordinationModal, showCoordViewModal, showDashboardModal, showReceptionModal, showDossierModal,
-    showPlantPlannerModal, showPackingListsModal, showQualityModal, dashboardTab,
+    showPlantPlannerModal, showPackingListsModal, showDispatchReceptionModal, showQualityModal, dashboardTab,
     showReportConfigModal, showReportPreviewModal, isRegistering, authError, appTheme, isDarkMode, savedLogins,
     openSection, showHistoryPlanta, showHistoryCalidad, showHistoryEntrega,
     tempTransferAreas, tempAssignedPersonnel, tempTransferDate, transferNota, transferPhoto, tempIsPartial,

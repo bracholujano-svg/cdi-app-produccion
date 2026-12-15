@@ -38,6 +38,66 @@ export const getDaysLeft = (targetDate) => {
     } catch(e) { return null; }
 };
 
+/**
+ * Normaliza un número de pedido para comparaciones y llaves consistentes entre módulos.
+ */
+export const normalizePedidoKey = (val) =>
+    String(val || '').replace(/^#/, '').trim().toUpperCase();
+
+/**
+ * Construye un diccionario unificado `pedidoNum -> alerta` priorizando alertas con
+ * fecha de entrega válida (`getDaysLeft(...) !== null`) y descartando registros de empaque.
+ */
+export const buildAlertsByPedidoMap = (coordinationAlerts = []) => {
+    const map = new Map();
+    const safeAlerts = Array.isArray(coordinationAlerts) ? coordinationAlerts : [];
+    for (let i = 0; i < safeAlerts.length; i++) {
+        const a = safeAlerts[i];
+        if (!a || typeof a !== 'object' || a.tipoRegistro === 'PACKING_LIST') continue;
+        const key = normalizePedidoKey(a.pedidoNum || a.pedido_num);
+        if (!key) continue;
+
+        const existing = map.get(key);
+        if (!existing) {
+            map.set(key, a);
+        } else {
+            const existingValid = getDaysLeft(existing.fechaEntrega) !== null;
+            const incomingValid = getDaysLeft(a.fechaEntrega) !== null;
+            if (!existingValid && incomingValid) {
+                map.set(key, a);
+            }
+        }
+    }
+    return map;
+};
+
+/**
+ * Obtiene la fecha de entrega efectiva de un ítem cruzando la alerta de coordinación
+ * con fallback a `fechaEntregaPrometida` del propio registro.
+ */
+export const getOrderEffectiveDeliveryDate = (order, alertsByPedidoMap = null) => {
+    if (!order || typeof order !== 'object') return null;
+    const pKey = normalizePedidoKey(order.pedidoNum);
+    const rawEntry = alertsByPedidoMap && pKey ? alertsByPedidoMap.get(pKey) : null;
+    const alertDate = typeof rawEntry === 'string' ? rawEntry : rawEntry?.fechaEntrega;
+    return alertDate || order.fechaEntregaPrometida || null;
+};
+
+/**
+ * Predicado único compartido entre Header.jsx y App.jsx para determinar si una orden
+ * está atrasada, evitando divergencias entre el badge contador y la lista mostrada.
+ */
+export const isOrderDelayed = (order, alertsByPedidoMap = null) => {
+    if (!order || typeof order !== 'object') return false;
+    if (order.estadoInterno === 'DESPACHADO') return false;
+    if (order.master_id && ['Ensamble', 'Empaque', 'Despachos'].includes(order.areaActual)) {
+        return false;
+    }
+    const effDate = getOrderEffectiveDeliveryDate(order, alertsByPedidoMap);
+    const dLeft = getDaysLeft(effDate);
+    return dLeft !== null && dLeft < 0;
+};
+
 export const parseNumber = (val) => {
     if (val === null || val === undefined || val === '') return 0;
     if (typeof val === 'number') return val;

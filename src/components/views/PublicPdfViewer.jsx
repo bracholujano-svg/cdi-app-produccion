@@ -264,6 +264,20 @@ export default function PublicPdfViewer() {
           </div>
 
           <div className="flex items-center gap-2">
+            {!isDespacho && (
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href = `${window.location.origin}/?qr=EMPAQUE&ped=${encodeURIComponent(
+                    docData.pedidoNum
+                  )}&bulto=${encodeURIComponent(docData.bultoNum || '1')}`;
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer shadow-lg shadow-emerald-600/20"
+              >
+                <span>📦</span>
+                <span>Recibir en Despachos</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleDownloadPdf}

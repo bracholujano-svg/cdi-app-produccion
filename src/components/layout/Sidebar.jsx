@@ -1,9 +1,10 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Menu, Map, X, BarChart2, ShieldCheck, Megaphone, Plus, FlaskConical, FileText, LogOut, Monitor, Activity, Palette, AlertCircle, Package, QrCode, ChevronRight, Check } from 'lucide-react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { Menu, Map, X, BarChart2, ShieldCheck, Megaphone, Plus, FlaskConical, FileText, LogOut, Monitor, Activity, Palette, AlertCircle, Package, QrCode, ChevronRight, Check, Truck } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import { safeSessionStorage } from '../../utils/helpers';
 import { supabase, purgeBrowserAuthArtifacts } from '../../supabaseClient';
 import CDILogo from '../ui/CDILogo';
+import { buildDispatchPackagesDataset } from '../../utils/dispatchAuditHelper';
 
 const THEME_OPTIONS = [
   { id: 'zafiro', label: 'Corporativo CDI', desc: 'Pizarra & Dorado', swatch: '#1E293B' },
@@ -31,6 +32,9 @@ const Sidebar = () => {
     setShowDossierModal,
     setShowPlantPlannerModal,
     setShowPackingListsModal,
+    setShowDispatchReceptionModal,
+    packingLists,
+    orders,
     setShowQRScannerModal,
     setSupervisorProfile,
     setAreaFilter,
@@ -206,6 +210,10 @@ const Sidebar = () => {
     supervisorProfile?.area?.toUpperCase().includes('ADMIN') ||
     supervisorProfile?.area?.toUpperCase().includes('SUPERVISOR');
 
+  const pendingDispatchReceptionCount = useMemo(() => {
+    return buildDispatchPackagesDataset(packingLists, orders).kpis.pendingCount;
+  }, [packingLists, orders]);
+
   const navItemClass =
     'w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-[#1E293B] dark:hover:text-white transition-colors group cursor-pointer';
   const iconBoxClass =
@@ -341,6 +349,27 @@ const Sidebar = () => {
                 </span>
                 <span className="truncate">Listas de Empaque</span>
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsSidebarOpen(false);
+                setShowDispatchReceptionModal(true);
+              }}
+              className={navItemClass}
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className={iconBoxClass}>
+                  <Truck size={17} />
+                </span>
+                <span className="truncate">Despachos y Recepción</span>
+              </span>
+              {pendingDispatchReceptionCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/60 shrink-0">
+                  {pendingDispatchReceptionCount}
+                </span>
+              )}
             </button>
           </div>
 

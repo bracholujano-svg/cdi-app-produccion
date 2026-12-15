@@ -179,6 +179,76 @@ export const parseCdiQRCodePayload = (rawScannedText = '') => {
     }
   }
 
+  // 1.7. Reconocer QR de Bulto / Paquete en formato pipe (`CDI|BULTO|...`, `CDI|EMPAQUE|...`, `CDI|PKG|...`)
+  // Soporta también pistola USB con teclado español y formato posicional (`CDI|BULTO|64077|B01`)
+  if (/^CDI\|(?:BULTO|EMPAQUE|PKG)\|/i.test(normalizedBlueprintText)) {
+    const parts = normalizedBlueprintText.split('|').slice(2).map((p) => p.trim()).filter(Boolean);
+    let ped = '';
+    let pkgCode = '';
+    let bultoNum = 1;
+
+    parts.forEach((part) => {
+      const kv = part.match(/^([A-Z_]+):(.+)$/i);
+      if (kv) {
+        const k = kv[1].toUpperCase();
+        const v = kv[2].trim();
+        if (k === 'PED' || k === 'PEDIDO' || k === 'OP') {
+          ped = v.replace(/^#/, '').toUpperCase();
+        } else if (k === 'PKG' || k === 'PAQUETE' || k === 'BULTO_COD' || k === 'COD') {
+          pkgCode = v.toUpperCase();
+        } else if (k === 'BULTO' || k === 'N' || k === 'NUM') {
+          const bMatch = v.match(/(\d+)/);
+          if (bMatch) bultoNum = Number(bMatch[1]) || 1;
+          if (!pkgCode && /^B\d+/i.test(v)) pkgCode = v.toUpperCase();
+        }
+      } else if (!ped && /^[A-Z0-9-]{3,12}$/i.test(part.replace(/^#/, ''))) {
+        ped = part.replace(/^#/, '').toUpperCase();
+      } else if (/^B(\d{1,3})$/i.test(part)) {
+        const m = part.match(/^B(\d{1,3})$/i);
+        bultoNum = Number(m[1]) || 1;
+        pkgCode = pkgCode || `PAQUETE #${String(bultoNum).padStart(2, '0')}`;
+      } else if (/^\d{1,3}$/.test(part)) {
+        bultoNum = Number(part) || 1;
+      } else if (!pkgCode) {
+        pkgCode = part.toUpperCase();
+      }
+    });
+
+    if (ped || pkgCode) {
+      return {
+        type: 'EMPAQUE',
+        pedidoNum: ped,
+        codigoPaquete: pkgCode || `PAQUETE #${String(bultoNum).padStart(2, '0')}`,
+        bultoNum,
+        raw: text
+      };
+    }
+  }
+
+  // 1.8. Soporte tolerante para pistola USB en teclado español al leer URL de paquete (?cdi_doc=1&tipo=EMPAQUE o ?qr=EMPAQUE)
+  if (/tipo[^a-z0-9]{0,3}empaque|qr[^a-z0-9]{0,3}empaque/i.test(spanishUrlNormalized)) {
+    const safeDecode = (val) => {
+      try {
+        return decodeURIComponent(val);
+      } catch (_) {
+        return val;
+      }
+    };
+    const pedM = spanishUrlNormalized.match(/ped[^a-z0-9]{1,3}#?([A-Za-z0-9._%-]+)/i);
+    const pkgM = spanishUrlNormalized.match(/pkg[^a-z0-9]{1,3}([^&\s]+)/i);
+    const bultoM = spanishUrlNormalized.match(/bulto[^a-z0-9]{1,3}(\d+)/i);
+    const bultoNumVal = bultoM ? Number(bultoM[1]) || 1 : 1;
+    if (pedM || pkgM) {
+      return {
+        type: 'EMPAQUE',
+        pedidoNum: pedM ? safeDecode(pedM[1]).replace(/^#/, '').trim().toUpperCase() : '',
+        codigoPaquete: pkgM ? safeDecode(pkgM[1]).trim().toUpperCase() : `PAQUETE #${String(bultoNumVal).padStart(2, '0')}`,
+        bultoNum: bultoNumVal,
+        raw: text
+      };
+    }
+  }
+
   const upper = text.toUpperCase();
 
   // 2. Reconocer QR de Laboratorio de Color en texto plano
@@ -201,14 +271,14 @@ export const parseCdiQRCodePayload = (rawScannedText = '') => {
     };
   }
 
-  // 3. Reconocer QR de Empaque / Bulto en texto plano
+  // 3. Reconocer QR de Empaque / Bulto en texto plano o código corto (ej. 64077-B01, 64077'B01 o 64077/B01)
   if (
     upper.includes('ETIQUETA DE EMPAQUE') ||
     upper.includes('ORIGEN: EMPAQUE') ||
     upper.includes('DETALLE DE ESTE BULTO') ||
-    /^\d{3,8}-B\d{1,3}$/i.test(upper.replace(/^#/, ''))
+    /^[A-Z0-9]{3,12}[-'/]B\d{1,3}$/i.test(upper.replace(/^#/, ''))
   ) {
-    const shortBulto = upper.replace(/^#/, '').match(/^(\d{3,8})-B(\d{1,3})$/i);
+    const shortBulto = upper.replace(/^#/, '').match(/^([A-Z0-9]{3,12})[-'/]B(\d{1,3})$/i);
     if (shortBulto) {
       return {
         type: 'EMPAQUE',
@@ -388,4 +458,18 @@ export const findProductByBlueprintQr = (parsed, orders = [], preferredArea = ''
   if (activeCandidate) return activeCandidate;
 
   return candidates.find((c) => !c.master_id) || candidates[0];
+};
+
+/**
+ * Devuelve el objeto parseado si el texto escaneado corresponde a un QR de bulto/paquete de Empaque;
+ * retorna `null` para cualquier otro texto o QR.
+ */
+export const isEmpaquePackageQrPayload = (rawText = '') => {
+  const clean = String(rawText || '').trim();
+  if (!clean || clean.length < 5) return null;
+  const parsed = parseCdiQRCodePayload(clean);
+  if (parsed && parsed.type === 'EMPAQUE' && (parsed.pedidoNum || parsed.codigoPaquete)) {
+    return parsed;
+  }
+  return null;
 };

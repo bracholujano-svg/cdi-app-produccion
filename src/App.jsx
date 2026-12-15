@@ -9,7 +9,7 @@ import {
   sanitizeQualityNoteEntry
 } from './utils/inputSecurity';
 import { SUPERVISORES, CONFIG_PROCESOS, AREAS_RECEPCION, AREAS } from './utils/constants';
-import { safeStorage, safeSessionStorage, getLocalYYYYMMDD, formatLocalDate, getDaysLeft } from './utils/helpers';
+import { safeStorage, safeSessionStorage, getLocalYYYYMMDD, formatLocalDate, getDaysLeft, isOrderDelayed, getOrderEffectiveDeliveryDate, buildAlertsByPedidoMap } from './utils/helpers';
 import { useSupabaseData } from './hooks/useSupabaseData';
 import { useInventoryMRP } from './hooks/useInventoryMRP';
 import { useOrders } from './hooks/useOrders';
@@ -24,7 +24,8 @@ import { executeTransfer, executeReception, executeDispatch } from './services/O
 import { shareToWhatsApp } from './services/NotificationService';
 import { executeExcelSearch, fillFormWithResult as fillFormWithResultWrapper } from './services/ExternalSearchService';
 
-import { parseCdiQRCodePayload, buildProductBlueprintQrPayload, findProductByBlueprintQr } from './utils/qrPayloadParser';
+import { parseCdiQRCodePayload, isEmpaquePackageQrPayload, buildProductBlueprintQrPayload, findProductByBlueprintQr } from './utils/qrPayloadParser';
+import { buildDispatchPackagesDataset, syncDispatchPackagesAuditToSupabase } from './utils/dispatchAuditHelper';
 
 import { useAppStore } from './store/useAppStore';
 
@@ -46,6 +47,7 @@ const DossierDashboard = lazy(() => import('./components/views/DossierDashboard'
 const TVMonitorBoard = lazy(() => import('./components/views/TVMonitorBoard'));
 const PublicPdfViewer = lazy(() => import('./components/views/PublicPdfViewer'));
 const PackingListsModal = lazy(() => import('./components/modals/PackingListsModal'));
+const DispatchReceptionModal = lazy(() => import('./components/modals/DispatchReceptionModal'));
 const PlantPlannerModal = lazy(() => import('./components/modals/PlantPlannerModal'));
 const QualityDashboardModal = lazy(() => import('./components/modals/QualityDashboardModal'));
 const AdvancedExecutiveDashboard = lazy(() => import('./components/modals/AdvancedExecutiveDashboard'));
@@ -89,8 +91,10 @@ function MainApp() {
 const {
     supabaseData,
     orders, setOrders, coordinationAlerts, setCoordinationAlerts,
+    packingLists, setPackingLists,
     syncOrderToSupabase, syncOrdersBatchToSupabase,
     syncAlertToSupabase, syncAlertsBatchToSupabase,
+    syncPackingListsBatchToSupabase,
     inventoryReservations,
     showMaterialsAlertModal, setShowMaterialsAlertModal,
     activeAlertMaterials, setActiveAlertMaterials,
@@ -115,6 +119,7 @@ const {
     showReportPreviewModal, setShowReportPreviewModal,
     showPlantPlannerModal, setShowPlantPlannerModal,
     showPackingListsModal, setShowPackingListsModal,
+    showDispatchReceptionModal, setShowDispatchReceptionModal,
     isRegistering, setIsRegistering,
     authError, setAuthError,
     appTheme, setAppTheme,
@@ -246,8 +251,8 @@ const {
     }
 
     if (parsed.type === 'EMPAQUE') {
-      setScannedQrTarget(parsed);
-      setShowPackingListsModal(true);
+      setScannedQrTarget({ ...parsed, triggerSource: 'GLOBAL_SCAN' });
+      setShowDispatchReceptionModal(true);
       window.history.replaceState({}, document.title, window.location.pathname);
       return;
     }
@@ -277,6 +282,7 @@ const {
     setScannedQrTarget,
     setShowRecetarioModal,
     setShowPackingListsModal,
+    setShowDispatchReceptionModal,
     setShowReceptionModal,
     setShowQRScannerModal,
     setSelectedOrder,
@@ -284,6 +290,70 @@ const {
     setAreaFilter,
     setSelectedGroupPedido
   ]);
+
+  // Detector global de pistola lectora USB (cuando el cursor no está escribiendo dentro de un campo de formulario)
+  useEffect(() => {
+    if (!supervisorProfile || typeof window === 'undefined') return undefined;
+    let buffer = '';
+    let lastKeyTs = 0;
+    let resetTimer = null;
+
+    const handleGlobalKeyDown = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target;
+      const tag = target?.tagName ? target.tagName.toUpperCase() : '';
+      const isEditable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(target?.isContentEditable);
+      if (isEditable) return;
+
+      const now = Date.now();
+      if (e.key === 'Enter') {
+        const candidate = buffer.trim();
+        buffer = '';
+        if (resetTimer) {
+          clearTimeout(resetTimer);
+          resetTimer = null;
+        }
+        if (candidate.length >= 5) {
+          const pkgQr = isEmpaquePackageQrPayload(candidate);
+          if (pkgQr) {
+            e.preventDefault();
+            if (showDispatchReceptionModal) {
+              window.dispatchEvent(new CustomEvent('cdi-global-bulto-qr', { detail: pkgQr }));
+            } else {
+              setScannedQrTarget({ ...pkgQr, triggerSource: 'GLOBAL_SCAN' });
+              setShowDispatchReceptionModal(true);
+            }
+          }
+        }
+        return;
+      }
+
+      if (e.key && e.key.length === 1) {
+        if (lastKeyTs && now - lastKeyTs > 120) {
+          buffer = '';
+        }
+        lastKeyTs = now;
+        buffer += e.key;
+        if (buffer.length > 260) {
+          buffer = buffer.slice(-260);
+        }
+        if (resetTimer) clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => {
+          buffer = '';
+        }, 400);
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => {
+      if (resetTimer) clearTimeout(resetTimer);
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+    };
+  }, [supervisorProfile, showDispatchReceptionModal, setScannedQrTarget, setShowDispatchReceptionModal]);
   const { isListening, toggleMic, activeDictationTarget } = useVoiceInput(React.useCallback((target, text) => {
     if (target === 'transfer') setTransferNota(prev => (prev ? prev + ' ' : '') + text.trim());
     else if (target === 'planta' || target === 'shift') setShiftNoteText(prev => (prev ? prev + ' ' : '') + text.trim());
@@ -790,6 +860,76 @@ const {
         else for (const a of alertsToSync) await syncAlertToSupabase(a);
       }
 
+      // Actualizar trazabilidad de bultos entregados en `packingLists` y `despachos_logistica`
+      try {
+        const idsSet = new Set(Array.isArray(ids) ? ids : [ids]);
+        const dispatchedOrdersList = (updatedOrders || orders || []).filter((o) => o && idsSet.has(o.id));
+        const affectedPedidos = new Set(
+          dispatchedOrdersList.map((o) => String(o.pedidoNum || '').trim().toUpperCase()).filter(Boolean)
+        );
+        const nowIso = dispatchPayload.dispatchedAtIso || new Date().toISOString();
+        const dispatchedBy = dispatchPayload.supervisor || supervisorProfile?.name || 'DESPACHOS';
+        const updatedListsToSync = [];
+
+        if (affectedPedidos.size > 0 && Array.isArray(packingLists) && packingLists.length > 0) {
+          const nextPackingLists = packingLists.map((list) => {
+            const pedKey = String(list?.pedidoNum || '').trim().toUpperCase();
+            if (!affectedPedidos.has(pedKey)) return list;
+
+            let touched = false;
+            const nextPkgs = (list.packages || []).map((pkg) => {
+              const items = Array.isArray(pkg.items) ? pkg.items : [];
+              const pkgMatchesOrder =
+                items.some((it) => idsSet.has(it?.orderId)) ||
+                (Array.isArray(dispatchPayload.packageKeys) &&
+                  dispatchPayload.packageKeys.includes(`${pedKey}__${pkg.id || pkg.consecutivo}`));
+
+              if (!pkgMatchesOrder && dispatchedOrdersList.length < (orders || []).filter((o) => String(o?.pedidoNum || '').trim().toUpperCase() === pedKey).length) {
+                return pkg;
+              }
+              touched = true;
+              return {
+                ...pkg,
+                entregadoADespachos: true,
+                estado_bulto: 'DESPACHADO',
+                recibido_despachos_at: pkg.recibido_despachos_at || nowIso,
+                recibido_despachos_por_nombre: pkg.recibido_despachos_por_nombre || pkg.recibido_despachos_por || dispatchedBy,
+                recibido_despachos_por: pkg.recibido_despachos_por || dispatchedBy,
+                recibido_despachos_obs: pkg.recibido_despachos_obs || 'Recepción verificada en despacho final',
+                despachado_at: nowIso,
+                despachado_por: dispatchedBy,
+                datos_logistica: dispatchPayload.logisticaData || pkg.datos_logistica || null
+              };
+            });
+
+            if (!touched) return list;
+            const nextList = {
+              ...list,
+              actualizadoEn: nowIso,
+              packages: nextPkgs
+            };
+            updatedListsToSync.push(nextList);
+            return nextList;
+          });
+
+          if (updatedListsToSync.length > 0) {
+            setPackingLists(nextPackingLists);
+            if (syncPackingListsBatchToSupabase) {
+              await syncPackingListsBatchToSupabase(updatedListsToSync);
+            }
+            const auditDS = buildDispatchPackagesDataset(updatedListsToSync, updatedOrders || orders);
+            const dispatchedAuditRows = auditDS.allDeliveredPackages.filter(
+              (p) => affectedPedidos.has(p.pedidoNum) && p.estadoEfectivo === 'DESPACHADO'
+            );
+            if (dispatchedAuditRows.length > 0) {
+              await syncDispatchPackagesAuditToSupabase(dispatchedAuditRows, Boolean(supervisorProfile));
+            }
+          }
+        }
+      } catch (auditErr) {
+        console.warn('Aviso actualizando trazabilidad de bultos tras despacho:', auditErr);
+      }
+
       if (selectedOrder && ids.includes(selectedOrder.id)) {
         setSelectedOrder(null);
       }
@@ -1026,16 +1166,10 @@ const {
     return [...new Set(clients)].sort();
   }, [orders]);
 
-  const alertsByPedidoMap = React.useMemo(() => {
-    const map = new Map();
-    (coordinationAlerts || []).forEach(a => {
-      const key = String(a?.pedidoNum || "").trim().toUpperCase();
-      if (key && !map.has(key)) {
-        map.set(key, a);
-      }
-    });
-    return map;
-  }, [coordinationAlerts]);
+  const alertsByPedidoMap = React.useMemo(
+    () => buildAlertsByPedidoMap(coordinationAlerts),
+    [coordinationAlerts]
+  );
 
   const ordersByPedidoMap = React.useMemo(() => {
     const map = new Map();
@@ -1106,7 +1240,13 @@ const {
       if (isDespachado) return false;
 
       // Mantener los pedidos del Área de Consulta General en su vista dedicada a menos que se filtre explícitamente esa área
-      if (areaFilter !== 'Área de Consulta General' && areaFilter !== 'Área Neutra / Backlog' && isOrderInNeutralBacklog(o, alertsByPedidoMap)) {
+      // o que el usuario esté consultando la vista de ATRASADOS (para no ocultar ítems vencidos que cuenta el badge superior)
+      if (
+        viewFilter !== 'ATRASADOS' &&
+        areaFilter !== 'Área de Consulta General' &&
+        areaFilter !== 'Área Neutra / Backlog' &&
+        isOrderInNeutralBacklog(o, alertsByPedidoMap)
+      ) {
         return false;
       }
 
@@ -1116,16 +1256,12 @@ const {
                         (Array.isArray(o.areas_compartidas) && o.areas_compartidas.includes(areaFilter)) ||
                         o.transferenciaPendiente?.haciaArea === areaFilter;
       if (!matchArea) return false;
-      
-      const pKey = String(o.pedidoNum || "").trim().toUpperCase();
-      const alertMatch = alertsByPedidoMap.get(pKey);
-      const effectiveDate = alertMatch?.fechaEntrega;
 
       if (viewFilter === 'ATRASADOS') {
-        const dLeft = getDaysLeft(effectiveDate);
-        return dLeft !== null && dLeft < 0;
+        return isOrderDelayed(o, alertsByPedidoMap);
       }
       if (viewFilter === 'CUMPLIDOS') {
+        const effectiveDate = getOrderEffectiveDeliveryDate(o, alertsByPedidoMap);
         const dLeft = getDaysLeft(effectiveDate);
         return dLeft === null || dLeft >= 0;
       }
@@ -1138,10 +1274,11 @@ const {
       if (!order) return acc;
       const pNum = order.pedidoNum || "S/N";
       
+      const displayDate = getOrderEffectiveDeliveryDate(order, alertsByPedidoMap);
       if (!acc[pNum]) {
-        const alertMatch = alertsByPedidoMap.get(String(pNum).trim().toUpperCase());
-        const displayDate = alertMatch?.fechaEntrega;
         acc[pNum] = { pedidoNum: pNum, cliente: order.cliente, fechaEntregaPrometida: displayDate, products: [] };
+      } else if (!acc[pNum].fechaEntregaPrometida && displayDate) {
+        acc[pNum].fechaEntregaPrometida = displayDate;
       }
       acc[pNum].products.push(order);
       return acc;
@@ -1300,6 +1437,10 @@ const {
 
         {showPackingListsModal && (
           <PackingListsModal />
+        )}
+
+        {showDispatchReceptionModal && (
+          <DispatchReceptionModal />
         )}
 
         {showEtpSupervisorModal && (

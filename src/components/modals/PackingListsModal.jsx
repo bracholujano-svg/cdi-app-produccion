@@ -903,7 +903,7 @@ const PackingListsModal = () => {
       estadoLista: 'ACTIVA',
       creadoEn: new Date().toISOString(),
       actualizadoEn: new Date().toISOString(),
-      creadoPor: supervisorProfile?.nombre || supervisorProfile?.name || 'PLANTA / EMPAQUE',
+      creadoPor: supervisorProfile?.name || supervisorProfile?.nombre || 'PLANTA / EMPAQUE',
       nextConsecutive: 1,
       packages: []
     };
@@ -968,13 +968,21 @@ const PackingListsModal = () => {
       return;
     }
 
+    const closeNowIso = new Date().toISOString();
+    const closedBy = supervisorProfile?.name || supervisorProfile?.nombre || 'EMPAQUE';
     const finishedList = {
       ...activePackingList,
       estadoLista: 'TERMINADA',
       reabiertaManual: false,
-      fechaCierre: new Date().toISOString(),
-      cerradoPor: supervisorProfile?.nombre || supervisorProfile?.name || 'EMPAQUE',
-      actualizadoEn: new Date().toISOString()
+      fechaCierre: closeNowIso,
+      cerradoPor: closedBy,
+      actualizadoEn: closeNowIso,
+      packages: (activePackingList.packages || []).map((pkg) => ({
+        ...pkg,
+        entregadoADespachos: true,
+        entregadoDespachosAt: pkg.entregadoDespachosAt || closeNowIso,
+        entregadoDespachosPor: pkg.entregadoDespachosPor || pkg.empacadoPor || closedBy
+      }))
     };
 
     const nextActive = activeWorkingLists.find((l) => l.id !== finishedList.id);
@@ -1147,7 +1155,7 @@ const PackingListsModal = () => {
           tipoEmpaque: tipoUpper,
           observaciones: obsClean ? `${subLabel} - ${obsClean}` : subLabel,
           fechaEmpaque: new Date().toISOString(),
-          empacadoPor: supervisorProfile?.nombre || 'EMPAQUE',
+          empacadoPor: supervisorProfile?.name || supervisorProfile?.nombre || 'EMPAQUE',
           subpaqueteGroupId: subGroupId,
           loteFraccionadoInfo: subLabel,
           items: [
@@ -1198,7 +1206,7 @@ const PackingListsModal = () => {
           tipoEmpaque: tipoUpper,
           observaciones: obsClean,
           fechaEmpaque: new Date().toISOString(),
-          empacadoPor: supervisorProfile?.nombre || 'EMPAQUE',
+          empacadoPor: supervisorProfile?.name || supervisorProfile?.nombre || 'EMPAQUE',
           loteFraccionadoInfo: `${i + 1} de ${numBultos}`,
           items: [
             {
@@ -1285,7 +1293,7 @@ const PackingListsModal = () => {
           tipoEmpaque: tipoUpper,
           observaciones: obsClean,
           fechaEmpaque: new Date().toISOString(),
-          empacadoPor: supervisorProfile?.nombre || 'EMPAQUE',
+          empacadoPor: supervisorProfile?.name || supervisorProfile?.nombre || 'EMPAQUE',
           items: [newItemPayload]
         });
       }
@@ -1350,15 +1358,25 @@ const PackingListsModal = () => {
       activePackingList?.codigoRemision || consecInfo.codigoRemision;
 
     let updatedListSnapshot = null;
+    const deliveredBy = supervisorProfile?.name || supervisorProfile?.nombre || 'EMPAQUE';
     if (activePackingList) {
-      const updatedPackages = (activePackingList.packages || []).map((pkg) => ({
-        ...pkg,
-        items: (pkg.items || []).map((it) =>
+      const updatedPackages = (activePackingList.packages || []).map((pkg) => {
+        const nextItems = (pkg.items || []).map((it) =>
           targetOrderIds.has(it.orderId)
             ? { ...it, transferidoADespachos: true, fechaTransferencia: nowIso }
             : it
-        )
-      }));
+        );
+        const touchesDeliveredItem = nextItems.some((it) => it.transferidoADespachos);
+        return touchesDeliveredItem
+          ? {
+              ...pkg,
+              entregadoADespachos: true,
+              entregadoDespachosAt: pkg.entregadoDespachosAt || nowIso,
+              entregadoDespachosPor: pkg.entregadoDespachosPor || pkg.empacadoPor || deliveredBy,
+              items: nextItems
+            }
+          : { ...pkg, items: nextItems };
+      });
 
       const remainingReadyNotTransferred = completedEmpaqueProductsReadyForDispatch.filter(
         (it) => !targetOrderIds.has(it.orderId)
@@ -1380,7 +1398,7 @@ const PackingListsModal = () => {
         reabiertaManual: isCompleteNow ? false : activePackingList.reabiertaManual,
         fechaCierre: isCompleteNow ? nowIso : activePackingList.fechaCierre,
         cerradoPor: isCompleteNow
-          ? supervisorProfile?.nombre || supervisorProfile?.name || 'EMPAQUE'
+          ? deliveredBy
           : activePackingList.cerradoPor,
         actualizadoEn: nowIso,
         packages: updatedPackages
@@ -1398,7 +1416,7 @@ const PackingListsModal = () => {
 
       const historyEntry = {
         fecha: nowIso,
-        supervisor: supervisorProfile?.nombre || 'EMPAQUE',
+        supervisor: deliveredBy,
         accion: `Lista de Empaque Completada (${resolvedNumeroEmpaque} / ${resolvedCodigoRemision} • ${bultosDeEsteItem.join(', ') || `${totalPackagesOrder} bultos`}) -> Transferido a Despachos (EN ESPERA)`,
         entrega: 'EMPAQUE',
         recibe: 'DESPACHOS',

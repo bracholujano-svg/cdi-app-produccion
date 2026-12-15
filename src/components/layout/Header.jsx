@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Sun, Moon, AlertTriangle, Truck, Menu, Bell, RefreshCw } from 'lucide-react';
+import { Sun, Moon, AlertTriangle, Truck, Menu, Bell, RefreshCw, PackageCheck, QrCode } from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
-import { getDaysLeft } from '../../utils/helpers';
+import { getDaysLeft, isOrderDelayed, getOrderEffectiveDeliveryDate, buildAlertsByPedidoMap } from '../../utils/helpers';
 import { showCdiBlueprintToast } from '../../utils/colorQrHelper';
+import { buildDispatchPackagesDataset } from '../../utils/dispatchAuditHelper';
 
 // Subcomponente aislado para que el temporizador de 30s no re-renderice el Header completo cada segundo
 const ManualSyncButton = React.memo(({ triggerManualDeltaSync, isSyncingOrders }) => {
@@ -54,12 +55,15 @@ const ManualSyncButton = React.memo(({ triggerManualDeltaSync, isSyncingOrders }
 const Header = () => {
   const {
     orders,
+    packingLists,
     supervisorProfile,
     isDarkMode, setIsDarkMode,
     viewFilter, setViewFilter,
     coordinationAlerts,
     setShowCoordViewModal,
     setShowReceptionModal,
+    setShowDispatchReceptionModal,
+    setScannedQrTarget,
     areaFilter,
     setIsSidebarOpen,
     triggerManualDeltaSync,
@@ -67,19 +71,17 @@ const Header = () => {
     realtimeStatus
   } = useAppContext();
 
+  const pendingDispatchBultosCount = useMemo(
+    () => buildDispatchPackagesDataset(packingLists, orders).kpis.pendingCount,
+    [packingLists, orders]
+  );
+
   // Cálculo unificado O(N) con Map de alertas para evitar búsquedas repetidas O(N*M) en cada render
   const headerStats = useMemo(() => {
     const safeOrders = Array.isArray(orders) ? orders : [];
     const safeAlerts = Array.isArray(coordinationAlerts) ? coordinationAlerts : [];
 
-    const alertsMap = new Map();
-    for (let i = 0; i < safeAlerts.length; i++) {
-      const a = safeAlerts[i];
-      const key = String(a?.pedidoNum || '').trim().toUpperCase();
-      if (key && !alertsMap.has(key)) {
-        alertsMap.set(key, a.fechaEntrega || null);
-      }
-    }
+    const alertsMap = buildAlertsByPedidoMap(safeAlerts);
 
     const isAllAreas = areaFilter === 'Todas' || areaFilter === 'Administrador / Todos';
     let despachadosCount = 0;
@@ -94,17 +96,25 @@ const Header = () => {
       const o = safeOrders[i];
       if (!o) continue;
 
+      const isConvergedClone =
+        Boolean(o.master_id) && ['Ensamble', 'Empaque', 'Despachos'].includes(o.areaActual);
+
       if (o.estadoInterno === 'DESPACHADO') {
-        despachadosCount++;
-      } else {
-        const pNum = String(o.pedidoNum || '').trim().toUpperCase();
-        const effDate = alertsMap.get(pNum);
-        const dLeft = getDaysLeft(effDate);
-        if (dLeft !== null) {
-          if (dLeft < 0) {
+        if (!isConvergedClone) despachadosCount++;
+      } else if (!isConvergedClone) {
+        const matchArea =
+          isAllAreas ||
+          o.areaActual === areaFilter ||
+          (Array.isArray(o.areas_compartidas) && o.areas_compartidas.includes(areaFilter)) ||
+          o.transferenciaPendiente?.haciaArea === areaFilter;
+
+        if (matchArea) {
+          if (isOrderDelayed(o, alertsMap)) {
             atrasadosCount++;
           }
-          if (dLeft <= 3) {
+          const effDate = getOrderEffectiveDeliveryDate(o, alertsMap);
+          const dLeft = getDaysLeft(effDate);
+          if (dLeft !== null && dLeft <= 3) {
             urgentTotalCount++;
             if (dLeft < mostUrgentDays) {
               mostUrgentDays = dLeft;
@@ -285,6 +295,38 @@ const Header = () => {
               >
                 {despachadosCount}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowDispatchReceptionModal(true)}
+              className="px-3 py-1.5 rounded-lg text-xs md:text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-[#1E293B] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70 transition-all shrink-0 flex items-center gap-1.5 cursor-pointer tabular-nums"
+              title="Abrir Mesa de Recepción Auditada de Bultos en Despachos"
+            >
+              <PackageCheck size={14} className={pendingDispatchBultosCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'opacity-70'} />
+              <span>Recepción Bultos</span>
+              {pendingDispatchBultosCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md text-[11px] font-bold tabular-nums bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60">
+                  {pendingDispatchBultosCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setScannedQrTarget({
+                  type: 'EMPAQUE',
+                  autoStartCamera: true,
+                  triggerSource: 'GLOBAL_SCAN'
+                });
+                setShowDispatchReceptionModal(true);
+              }}
+              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#1E293B] text-white hover:bg-[#0F172A] transition-colors shrink-0 flex items-center gap-1.5 cursor-pointer shadow-2xs"
+              title="Escanear código QR de paquete con cámara para recibir en Despachos"
+            >
+              <QrCode size={14} className="text-[#D4AF37]" />
+              <span className="hidden sm:inline">Escanear QR Paquete</span>
             </button>
 
             <button

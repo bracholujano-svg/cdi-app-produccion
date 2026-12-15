@@ -45,6 +45,7 @@ const QRScannerModal = () => {
     setScannedQrTarget,
     setShowRecetarioModal,
     setShowPackingListsModal,
+    setShowDispatchReceptionModal,
     setShowReceptionModal,
     orders,
     setOrders,
@@ -553,7 +554,7 @@ const QRScannerModal = () => {
     });
   }, [scannedResult, orders]);
 
-  const executeDirectRedirection = (parsed) => {
+  const executeDirectRedirection = (parsed, destinationOverride = null) => {
     if (!parsed) return;
 
     if (parsed.type === 'COLOR') {
@@ -566,9 +567,14 @@ const QRScannerModal = () => {
 
     if (parsed.type === 'EMPAQUE') {
       stopCameraScanner();
-      setScannedQrTarget(parsed);
       setShowQRScannerModal(false);
-      setShowPackingListsModal(true);
+      if (destinationOverride === 'PACKING') {
+        setScannedQrTarget(parsed);
+        setShowPackingListsModal(true);
+      } else {
+        setScannedQrTarget({ ...parsed, triggerSource: 'GLOBAL_SCAN' });
+        setShowDispatchReceptionModal(true);
+      }
       return;
     }
 
@@ -1048,14 +1054,22 @@ const QRScannerModal = () => {
                       </div>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => executeDirectRedirection(scannedResult)}
-                    className="w-full py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs sm:text-sm uppercase flex items-center justify-center gap-2 shadow-lg cursor-pointer"
-                  >
-                    <Package size={18} /> Abrir Pedido #{scannedResult.pedidoNum} y este Paquete en
-                    Empaque <ArrowRight size={16} />
-                  </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => executeDirectRedirection(scannedResult, 'DISPATCH_RECEPTION')}
+                      className="py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                    >
+                      <Truck size={16} /> Recibir Paquete en Despachos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => executeDirectRedirection(scannedResult, 'PACKING')}
+                      className="py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                    >
+                      <Package size={16} /> Ver en Lista de Empaque
+                    </button>
+                  </div>
                 </div>
               )}
 

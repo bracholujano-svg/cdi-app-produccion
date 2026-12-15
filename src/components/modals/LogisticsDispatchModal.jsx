@@ -1,5 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { Truck, X, Calendar, User, FileText, CheckCircle2, AlertCircle, Shield, Package, Printer } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Truck,
+  X,
+  Calendar,
+  User,
+  FileText,
+  AlertCircle,
+  Package,
+  Printer,
+  CheckCircle2
+} from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import CDILogo from '../ui/CDILogo';
 import {
@@ -7,10 +17,12 @@ import {
   printDispatchLabelsOrSheet,
   getNextPackingAndRemisionConsecutives
 } from '../../utils/colorQrHelper';
+import { buildDispatchPackagesDataset } from '../../utils/dispatchAuditHelper';
 
 export default function LogisticsDispatchModal({
   isOpen,
   orders = [],
+  packagesToDispatch = [],
   onClose,
   onConfirm
 }) {
@@ -64,6 +76,39 @@ export default function LogisticsDispatchModal({
     }
   }, [isOpen, supervisorProfile, orders, packingLists, allPlantOrders]);
 
+  const packageAuditSummary = useMemo(() => {
+    if (!isOpen || !orders || orders.length === 0) {
+      return { total: 0, received: 0, pending: 0, packageKeys: [] };
+    }
+    if (Array.isArray(packagesToDispatch) && packagesToDispatch.length > 0) {
+      const received = packagesToDispatch.filter(
+        (p) => p.estadoEfectivo === 'RECIBIDO_DESPACHOS' || Boolean(p.recibidoAt)
+      ).length;
+      return {
+        total: packagesToDispatch.length,
+        received,
+        pending: Math.max(0, packagesToDispatch.length - received),
+        packageKeys: packagesToDispatch.map((p) => p.bultoKey).filter(Boolean)
+      };
+    }
+
+    const pedSet = new Set(
+      orders.map((o) => String(o?.pedidoNum || '').trim().toUpperCase()).filter(Boolean)
+    );
+    const dataset = buildDispatchPackagesDataset(packingLists, allPlantOrders || orders);
+    const matching = dataset.allDeliveredPackages.filter((p) => pedSet.has(p.pedidoNum));
+    const received = matching.filter(
+      (p) => p.estadoEfectivo === 'RECIBIDO_DESPACHOS' || Boolean(p.recibidoAt)
+    ).length;
+    const pending = matching.filter((p) => p.estadoEfectivo === 'PENDIENTE_RECEPCION').length;
+    return {
+      total: matching.length,
+      received,
+      pending,
+      packageKeys: matching.map((p) => p.bultoKey)
+    };
+  }, [isOpen, orders, packagesToDispatch, packingLists, allPlantOrders]);
+
   if (!isOpen || !orders || orders.length === 0) return null;
 
   const handlePrintDispatch = (dispatchMode = 'ETIQUETAS_DESPACHO', overridePreset = null) => {
@@ -112,6 +157,12 @@ export default function LogisticsDispatchModal({
       return;
     }
 
+    const nowIso = new Date().toISOString();
+    const resolvedSupervisor =
+      autorizadoPor.trim().toUpperCase() ||
+      supervisorProfile?.name ||
+      'SUPERVISOR DESPACHOS';
+
     const logisticaData = {
       tipoTransporte,
       empresaTransporte: empresaTransporte.trim(),
@@ -120,7 +171,9 @@ export default function LogisticsDispatchModal({
       placaMarca: placaMarca.trim().toUpperCase(),
       precintoSeguridad: precintoSeguridad.trim(),
       guiaRemesa: guiaRemesa.trim() || 'REM-0001',
-      numeroEmpaque: numeroEmpaque.trim() || 'EMP-0001'
+      numeroEmpaque: numeroEmpaque.trim() || 'EMP-0001',
+      despachadoPor: resolvedSupervisor,
+      fechaSalidaIso: nowIso
     };
 
     if (autoPrintOnConfirm) {
@@ -131,160 +184,174 @@ export default function LogisticsDispatchModal({
       onConfirm({
         ids: orders.map((o) => o.id),
         date: fechaDespacho,
+        dispatchedAtIso: nowIso,
+        packageKeys: packageAuditSummary.packageKeys,
         logisticaData,
-        supervisor:
-          autorizadoPor.trim().toUpperCase() ||
-          supervisorProfile?.name ||
-          'SUPERVISOR DESPACHOS',
+        supervisor: resolvedSupervisor,
         nota: nota.trim()
       });
     }
   };
 
   const totalUnidades = orders.reduce((sum, o) => sum + (parseInt(o.cantidad) || 1), 0);
+  const inputClass =
+    'w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/20';
+  const labelClass = 'block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1';
 
   return (
     <div className="fixed inset-0 bg-slate-900/75 z-[150] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150">
       <div className="bg-white dark:bg-[#111827] w-full max-w-2xl max-h-[92vh] rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
-        {/* Cabecera del Modal */}
-        <div className="px-5 py-4 border-b border-[#D4AF37]/30 flex items-center justify-between bg-[#1E293B] text-white">
-          <div className="flex items-center gap-3.5">
-            <CDILogo heightClass="h-10 sm:h-11 w-auto" className="shrink-0" />
-            <div>
+        {/* Cabecera minimalista */}
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-[#111827] shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CDILogo heightClass="h-8 w-auto" className="shrink-0" />
+            <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block shrink-0" />
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base sm:text-lg font-bold uppercase text-white tracking-tight">
-                  Registrar Despacho Logístico
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                  Registrar salida logística
                 </h3>
-                <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold tabular-nums uppercase">
+                <span className="px-2 py-0.5 rounded-md bg-[#F1F5F9] dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 text-[#334155] dark:text-slate-200 text-[11px] font-mono font-medium tabular-nums">
                   {guiaRemesa || 'REM-0001'}
                 </span>
-                <span className="px-2 py-0.5 rounded-md bg-[#2E435B] border border-[#D4AF37]/30 text-[#D4AF37] text-xs font-bold tabular-nums uppercase">
+                <span className="px-2 py-0.5 rounded-md bg-[#F1F5F9] dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 text-[#334155] dark:text-slate-200 text-[11px] font-mono font-medium tabular-nums">
                   {numeroEmpaque || 'EMP-0001'}
                 </span>
               </div>
-              <p className="text-xs text-slate-300 font-medium mt-0.5 tabular-nums">
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
                 {orders.length === 1
-                  ? `Pedido #${orders[0]?.pedidoNum} — ${orders[0]?.nombre || ''} (${orders[0]?.cantidad || 1} und)`
-                  : `${orders.length} productos seleccionados (${totalUnidades} unidades en total)`}
+                  ? `Pedido #${orders[0]?.pedidoNum} · ${orders[0]?.nombre || ''} (${orders[0]?.cantidad || 1} unds)`
+                  : `${orders.length} ítems seleccionados (${totalUnidades} unidades en total)`}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white transition-colors"
+            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-800 dark:hover:text-white transition-colors cursor-pointer shrink-0"
             title="Cancelar"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
-        {/* Resumen de Productos y Consecutivos Automáticos */}
-        <div className="px-5 py-3 bg-[var(--color-base)] border-b theme-border flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-bold theme-text-muted uppercase flex items-center gap-1.5">
-            <Package size={14} className="text-purple-500" />
-            Consecutivo Oficial:{' '}
-            <strong className="theme-text-main">
-              {guiaRemesa || 'REM-0001'} • {numeroEmpaque || 'EMP-0001'}
-            </strong>
+        {/* Franja de estado de recepción de bultos */}
+        <div className="px-4 py-2 bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+          <span className="text-slate-600 dark:text-slate-300 flex items-center gap-1.5 tabular-nums">
+            <Package size={14} className="text-slate-500" />
+            <span>
+              Consecutivo:{' '}
+              <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                {guiaRemesa || 'REM-0001'} · {numeroEmpaque || 'EMP-0001'}
+              </strong>
+            </span>
           </span>
-          <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-400 font-black border border-amber-500/30">
-            Pasa de "EN ESPERA" a "DESPACHADO"
-          </span>
+
+          {packageAuditSummary.total > 0 ? (
+            <div className="flex items-center gap-2 flex-wrap tabular-nums">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                  packageAuditSummary.pending === 0
+                    ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0] dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60'
+                    : 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A] dark:bg-amber-950/45 dark:text-amber-300 dark:border-amber-800/60'
+                }`}
+              >
+                <CheckCircle2 size={12} />
+                {packageAuditSummary.received}/{packageAuditSummary.total} bultos recibidos en muelle
+              </span>
+            </div>
+          ) : (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A] dark:bg-amber-950/45 dark:text-amber-300 dark:border-amber-800/60">
+              En espera → Despachado
+            </span>
+          )}
         </div>
 
         {/* Formulario Logístico */}
-        <form onSubmit={handleSubmit} className="p-5 overflow-y-auto custom-scrollbar space-y-4 flex-1">
+        <form onSubmit={handleSubmit} className="p-4 overflow-y-auto custom-scrollbar space-y-3.5 flex-1">
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-700 dark:text-rose-400 text-xs font-bold flex items-center gap-2">
-              <AlertCircle size={16} className="shrink-0" />
+            <div className="p-2.5 rounded-lg bg-[#FEF2F2] dark:bg-rose-950/40 border border-[#FECACA] dark:border-rose-800/60 text-[#991B1B] dark:text-rose-300 text-xs font-medium flex items-center gap-2">
+              <AlertCircle size={15} className="shrink-0" />
               <span>{errorMsg}</span>
             </div>
           )}
 
-          {/* Bloque Destacado: Consecutivo Automático de Remisión y Número de Empaque */}
-          <div className="p-3.5 rounded-2xl bg-indigo-950/30 border-2 border-indigo-500/40 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {packageAuditSummary.pending > 0 && (
+            <div className="p-2.5 rounded-lg bg-[#FFFBEB] dark:bg-amber-950/30 border border-[#FDE68A] dark:border-amber-800/60 text-[#92400E] dark:text-amber-300 text-xs flex items-center gap-2">
+              <AlertCircle size={14} className="shrink-0" />
+              <span className="tabular-nums">
+                Aún figuran {packageAuditSummary.pending} bulto(s) sin chuleo previo en Mesa de Recepción; al confirmar salida quedarán auditados automáticamente con fecha actual.
+              </span>
+            </div>
+          )}
+
+          {/* Consecutivos */}
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="text-[11px] font-black uppercase text-sky-400 block mb-1">
-                Código de Remisión (Consecutivo Automático) *
-              </label>
+              <label className={labelClass}>Código de remisión *</label>
               <input
                 type="text"
                 value={guiaRemesa}
                 onChange={(e) => setGuiaRemesa(e.target.value.toUpperCase())}
                 placeholder="REM-0001"
-                className="w-full p-2.5 rounded-xl theme-bg-input border-2 border-sky-500/50 font-black text-sm outline-none theme-text-main uppercase"
+                className={`${inputClass} font-mono uppercase`}
                 required
               />
             </div>
             <div>
-              <label className="text-[11px] font-black uppercase text-amber-400 block mb-1">
-                Número de Empaque (Consecutivo Automático) *
-              </label>
+              <label className={labelClass}>Número de empaque *</label>
               <input
                 type="text"
                 value={numeroEmpaque}
                 onChange={(e) => setNumeroEmpaque(e.target.value.toUpperCase())}
                 placeholder="EMP-0001"
-                className="w-full p-2.5 rounded-xl theme-bg-input border-2 border-amber-500/50 font-black text-sm outline-none theme-text-main uppercase"
+                className={`${inputClass} font-mono uppercase`}
                 required
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {/* Fecha de Salida */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-black uppercase theme-text-muted block mb-1">
-                Fecha Oficial de Salida *
-              </label>
-              <div className="flex items-center gap-2 p-2.5 rounded-xl theme-bg-input border theme-border font-bold text-sm">
-                <Calendar size={16} className="theme-text-muted" />
+              <label className={labelClass}>Fecha oficial de salida *</label>
+              <div className="flex items-center gap-2 h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700">
+                <Calendar size={14} className="text-slate-400 shrink-0" />
                 <input
                   type="date"
                   value={fechaDespacho}
                   onChange={(e) => setFechaDespacho(e.target.value)}
-                  className="bg-transparent outline-none w-full theme-text-main font-bold"
+                  className="bg-transparent outline-none w-full text-xs font-medium text-slate-800 dark:text-slate-100 tabular-nums"
                   required
                 />
               </div>
             </div>
 
-            {/* Tipo de Transporte */}
             <div>
-              <label className="text-xs font-black uppercase theme-text-muted block mb-1">
-                Tipo de Transporte *
-              </label>
+              <label className={labelClass}>Tipo de transporte *</label>
               <select
                 value={tipoTransporte}
                 onChange={(e) => setTipoTransporte(e.target.value)}
-                className="w-full p-2.5 rounded-xl theme-bg-input border theme-border font-black text-sm outline-none theme-text-main cursor-pointer"
+                className={`${inputClass} cursor-pointer`}
               >
-                <option value="Propio">Vehículo Propio (CDI)</option>
-                <option value="Contratado por CDI">Transporte Contratado por CDI</option>
-                <option value="Cliente">Retira el Cliente</option>
+                <option value="Propio">Vehículo propio (CDI)</option>
+                <option value="Contratado por CDI">Transporte contratado por CDI</option>
+                <option value="Cliente">Retira el cliente</option>
               </select>
             </div>
 
-            {/* Empresa de Transporte */}
             <div>
-              <label className="text-xs font-black uppercase theme-text-muted block mb-1">
-                Empresa de Transporte
-              </label>
+              <label className={labelClass}>Empresa transportadora</label>
               <input
                 type="text"
                 value={empresaTransporte}
                 onChange={(e) => setEmpresaTransporte(e.target.value)}
                 placeholder="Ej. Servientrega, Envia, Propia..."
-                className="w-full p-2.5 rounded-xl theme-bg-input border theme-border font-bold text-sm outline-none theme-text-main placeholder:theme-text-muted/50"
+                className={inputClass}
               />
             </div>
 
-            {/* Nombre del Chofer (Requerido) */}
             <div>
-              <label className="text-xs font-black uppercase theme-text-muted block mb-1">
-                Nombre del Chofer / Transportista *
-              </label>
+              <label className={labelClass}>Nombre del chofer / transportista *</label>
               <input
                 type="text"
                 value={nombreChofer}
@@ -293,107 +360,90 @@ export default function LogisticsDispatchModal({
                   setErrorMsg('');
                 }}
                 placeholder="Nombre y apellido completo"
-                className="w-full p-2.5 rounded-xl theme-bg-input border-2 border-purple-500/40 font-bold text-sm outline-none theme-text-main focus:border-purple-600 placeholder:theme-text-muted/50"
+                className={inputClass}
                 required
               />
             </div>
 
-            {/* Cédula del Chofer */}
             <div>
-              <label className="text-xs font-black uppercase theme-text-muted block mb-1">
-                Cédula / Documento de Identidad
-              </label>
+              <label className={labelClass}>Cédula / documento</label>
               <input
                 type="text"
                 value={cedulaChofer}
                 onChange={(e) => setCedulaChofer(e.target.value)}
-                placeholder="Nº Cédula o Pasaporte"
-                className="w-full p-2.5 rounded-xl theme-bg-input border theme-border font-bold text-sm outline-none theme-text-main placeholder:theme-text-muted/50"
+                placeholder="N° cédula o pasaporte"
+                className={`${inputClass} tabular-nums`}
               />
             </div>
 
-            {/* Placa y Marca del Vehículo */}
             <div>
-              <label className="text-xs font-black uppercase theme-text-muted block mb-1">
-                Placa y Marca del Vehículo
-              </label>
+              <label className={labelClass}>Placa y marca del vehículo</label>
               <input
                 type="text"
                 value={placaMarca}
                 onChange={(e) => setPlacaMarca(e.target.value)}
                 placeholder="Ej. WOB-456 Chevrolet NPR"
-                className="w-full p-2.5 rounded-xl theme-bg-input border theme-border font-bold text-sm outline-none theme-text-main placeholder:theme-text-muted/50"
+                className={`${inputClass} uppercase`}
               />
             </div>
 
-            {/* Precinto de Seguridad */}
             <div>
-              <label className="text-xs font-black uppercase theme-text-muted block mb-1">
-                Nº Contenedor / Precinto de Seguridad
-              </label>
+              <label className={labelClass}>N° contenedor / precinto</label>
               <input
                 type="text"
                 value={precintoSeguridad}
                 onChange={(e) => setPrecintoSeguridad(e.target.value)}
                 placeholder="Ej. PREC-98471"
-                className="w-full p-2.5 rounded-xl theme-bg-input border theme-border font-bold text-sm outline-none theme-text-main placeholder:theme-text-muted/50"
+                className={inputClass}
               />
             </div>
 
-            {/* Supervisor que autoriza */}
             <div>
-              <label className="text-xs font-black uppercase theme-text-muted block mb-1">
-                Supervisor / Despachador que Autoriza Salida
-              </label>
-              <div className="flex items-center gap-2 p-2.5 rounded-xl theme-bg-input border theme-border font-bold text-sm">
-                <User size={16} className="theme-text-muted" />
+              <label className={labelClass}>Supervisor que autoriza salida</label>
+              <div className="flex items-center gap-2 h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700">
+                <User size={14} className="text-slate-400 shrink-0" />
                 <input
                   type="text"
                   value={autorizadoPor}
                   onChange={(e) => setAutorizadoPor(e.target.value)}
-                  placeholder="Nombre del supervisor"
-                  className="bg-transparent outline-none w-full theme-text-main font-bold"
+                  placeholder="Nombre del responsable"
+                  className="bg-transparent outline-none w-full text-xs font-medium text-slate-800 dark:text-slate-100"
                 />
               </div>
             </div>
           </div>
 
-          {/* Observaciones */}
           <div>
-            <label className="text-xs font-black uppercase theme-text-muted block mb-1">
-              Observaciones de Entrega en Muelle
-            </label>
+            <label className={labelClass}>Observaciones de entrega en muelle</label>
             <textarea
               value={nota}
               onChange={(e) => setNota(e.target.value)}
-              placeholder="Detalles sobre el embalaje, condiciones de carga o instrucciones al transportista..."
-              className="w-full p-3 rounded-xl theme-bg-input border theme-border font-medium text-xs sm:text-sm h-16 outline-none theme-text-main placeholder:theme-text-muted/50"
+              placeholder="Condiciones de carga, novedades o instrucciones al transportista..."
+              className="w-full p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 h-16 outline-none focus:border-[#2E435B]"
             />
           </div>
 
-          {/* Configuración de Impresión de Etiquetas de Despacho y Remisión (Con Logo CDI y Consecutivo) */}
-          <div className="p-4 rounded-2xl bg-purple-950/20 border-2 border-purple-500/40 space-y-3">
+          {/* Impresión compacta */}
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-black uppercase theme-text-main flex items-center gap-1.5">
-                <Printer size={15} className="text-purple-500" />
-                Impresión Oficial CDI ({guiaRemesa || 'REM-0001'} • {numeroEmpaque || 'EMP-0001'})
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                <Printer size={14} className="text-slate-500" />
+                Impresión oficial CDI
               </span>
-              <label className="flex items-center gap-1.5 text-[11px] font-black theme-text-main cursor-pointer">
+              <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={autoPrintOnConfirm}
                   onChange={(e) => setAutoPrintOnConfirm(e.target.checked)}
-                  className="w-4 h-4 rounded accent-purple-600 cursor-pointer"
+                  className="w-3.5 h-3.5 rounded accent-[#1E293B] cursor-pointer"
                 />
-                Imprimir Remisión de Empaque al confirmar salida
+                Imprimir remisión al confirmar salida
               </label>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
               <div className="sm:col-span-6">
-                <label className="text-[11px] font-black uppercase theme-text-muted block mb-1">
-                  Tamaño de Papel / Etiqueta:
-                </label>
+                <label className={labelClass}>Papel / etiqueta</label>
                 <select
                   value={dispatchPaperPreset}
                   onChange={(e) => {
@@ -402,16 +452,16 @@ export default function LogisticsDispatchModal({
                     const found = LABEL_PAGE_PRESETS.find((p) => p.id === val);
                     if (found?.defaultOrientation) setDispatchOrientation(found.defaultOrientation);
                   }}
-                  className="w-full p-2 rounded-xl theme-bg-input border theme-border font-black text-xs theme-text-main cursor-pointer"
+                  className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 cursor-pointer"
                 >
-                  <optgroup label="🏷️ Impresora Térmica (Etiquetas Pequeñas)">
+                  <optgroup label="Impresora térmica">
                     {LABEL_PAGE_PRESETS.filter((p) => p.category === 'termica').map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.label}
                       </option>
                     ))}
                   </optgroup>
-                  <optgroup label="📄 Impresora Láser Normal (Hoja Carta / A4)">
+                  <optgroup label="Hoja estándar (Láser)">
                     {LABEL_PAGE_PRESETS.filter((p) => p.category === 'hoja').map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.label}
@@ -422,23 +472,19 @@ export default function LogisticsDispatchModal({
               </div>
 
               <div className="sm:col-span-3">
-                <label className="text-[11px] font-black uppercase theme-text-muted block mb-1">
-                  Orientación:
-                </label>
+                <label className={labelClass}>Orientación</label>
                 <select
                   value={dispatchOrientation}
                   onChange={(e) => setDispatchOrientation(e.target.value)}
-                  className="w-full p-2 rounded-xl theme-bg-input border theme-border font-black text-xs theme-text-main cursor-pointer"
+                  className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 cursor-pointer"
                 >
-                  <option value="landscape">▭ Horizontal</option>
-                  <option value="portrait">▯ Vertical</option>
+                  <option value="landscape">Horizontal</option>
+                  <option value="portrait">Vertical</option>
                 </select>
               </div>
 
               <div className="sm:col-span-3">
-                <label className="text-[11px] font-black uppercase theme-text-muted block mb-1">
-                  Escala ({dispatchScalePct}%):
-                </label>
+                <label className={`${labelClass} tabular-nums`}>Escala ({dispatchScalePct}%)</label>
                 <input
                   type="number"
                   min={65}
@@ -446,43 +492,48 @@ export default function LogisticsDispatchModal({
                   step={5}
                   value={dispatchScalePct}
                   onChange={(e) => setDispatchScalePct(Number(e.target.value) || 100)}
-                  className="w-full p-2 rounded-xl theme-bg-input border theme-border font-black text-xs text-center theme-text-main"
+                  className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs text-center text-slate-800 dark:text-slate-100 tabular-nums"
                 />
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2 pt-1">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => handlePrintDispatch('ETIQUETAS_DESPACHO')}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase flex items-center justify-center gap-1.5 shadow cursor-pointer"
+                className="flex-1 h-8 px-3 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Printer size={15} /> Imprimir Remisión de Paquete ({dispatchPaperPreset === 'letter' ? 'Hoja Carta' : dispatchPaperPreset})
+                <Printer size={13} /> Etiqueta despacho ({dispatchPaperPreset})
               </button>
               <button
                 type="button"
-                onClick={() => handlePrintDispatch('REMISION_DESPACHO', dispatchPaperPreset === '100x80' ? 'letter' : dispatchPaperPreset)}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black text-xs uppercase flex items-center justify-center gap-1.5 shadow cursor-pointer"
+                onClick={() =>
+                  handlePrintDispatch(
+                    'REMISION_DESPACHO',
+                    dispatchPaperPreset === '100x80' ? 'letter' : dispatchPaperPreset
+                  )
+                }
+                className="flex-1 h-8 px-3 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <FileText size={15} /> Imprimir Remisión de Empaque (Carta / Láser)
+                <FileText size={13} /> Remisión (Carta / A4)
               </button>
             </div>
           </div>
 
-          {/* Botones de Acción */}
-          <div className="pt-2 flex flex-col sm:flex-row gap-3">
+          {/* Botones finales */}
+          <div className="pt-1 flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="sm:w-1/3 py-3.5 px-4 rounded-xl border theme-border font-black text-xs uppercase hover:bg-black/10 dark:hover:bg-white/10 transition-colors theme-text-muted"
+              className="h-9 px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-medium text-xs cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="sm:w-2/3 py-3.5 px-4 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-purple-600/30 transition-all hover:scale-[1.01] active:scale-95"
+              className="h-9 px-4 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] text-white font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
             >
-              <Truck size={18} /> Confirmar Salida y Marcar como Despachado
+              <Truck size={14} /> Confirmar salida y marcar despachado
             </button>
           </div>
         </form>

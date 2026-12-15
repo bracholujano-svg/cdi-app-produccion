@@ -1,9 +1,27 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Truck, CheckCircle2, Search, Calendar, User, Package, FileText, ArrowRight, Layers, Table, Grid, Printer } from 'lucide-react';
+import {
+  Truck,
+  CheckCircle2,
+  Search,
+  Calendar,
+  FileText,
+  Table,
+  Grid,
+  Printer,
+  PackageCheck,
+  FileSpreadsheet
+} from 'lucide-react';
 import OrderCard from '../orders/OrderCard';
+import { useAppContext } from '../../context/AppContext';
 import { LABEL_PAGE_PRESETS, printDispatchLabelsOrSheet } from '../../utils/colorQrHelper';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { matchesFlexibleSearch } from '../../utils/searchFilter';
+import {
+  buildDispatchPackagesDataset,
+  exportDispatchAuditToExcel,
+  exportDispatchAuditToPdf,
+  formatAuditDateTime
+} from '../../utils/dispatchAuditHelper';
 
 function DispatchHistoryTable({
   filteredOrders = [],
@@ -21,28 +39,73 @@ function DispatchHistoryTable({
   inventoryReservations,
   onOpenMaterialsAlert
 }) {
+  const { packingLists, orders, setShowDispatchReceptionModal } = useAppContext();
+
   const [displayMode, setDisplayMode] = useState('table'); // 'table' | 'grid'
   const [tableSearch, setTableSearch] = useState('');
   const debouncedTableSearch = useDebouncedValue(tableSearch, 250);
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [responsibleFilter, setResponsibleFilter] = useState('TODOS');
+  const [originFilter, setOriginFilter] = useState('TODOS'); // 'TODOS' | 'BULTO_QR' | 'HISTORICO_PEDIDO'
   const [visibleTableRows, setVisibleTableRows] = useState(30);
   const [selectedPaperPreset, setSelectedPaperPreset] = useState('100x80');
+  const [isExporting, setIsExporting] = useState(false);
 
   useEffect(() => {
     setVisibleTableRows(30);
-  }, [debouncedTableSearch, filteredOrders.length]);
+  }, [debouncedTableSearch, dateFrom, dateTo, responsibleFilter, originFilter, filteredOrders.length]);
+
+  // Dataset consolidado de bultos y recepción para enriquecer cada fila histórica sin costo O(N*M)
+  const auditDataset = useMemo(
+    () => buildDispatchPackagesDataset(packingLists, orders),
+    [packingLists, orders]
+  );
+
+  const auditByPedidoMap = useMemo(() => {
+    const map = new Map();
+    auditDataset.allDeliveredPackages.forEach((pkg) => {
+      if (!map.has(pkg.pedidoNum)) map.set(pkg.pedidoNum, []);
+      map.get(pkg.pedidoNum).push(pkg);
+    });
+    return map;
+  }, [auditDataset.allDeliveredPackages]);
+
+  const responsibleOptions = useMemo(() => {
+    const set = new Set();
+    filteredOrders.forEach((o) => {
+      const log = o?.datos_logistica || {};
+      if (log.despachadoPor) set.add(log.despachadoPor);
+      if (log.nombreChofer) set.add(log.nombreChofer);
+      if (o?.recepcionDespachos?.recibidoPorNombre) {
+        set.add(o.recepcionDespachos.recibidoPorNombre);
+      }
+    });
+    auditDataset.allDeliveredPackages.forEach((p) => {
+      if (p.recibidoPorNombre) set.add(p.recibidoPorNombre);
+      if (p.despachadoPor) set.add(p.despachadoPor);
+    });
+    return Array.from(set).sort();
+  }, [filteredOrders, auditDataset.allDeliveredPackages]);
 
   const handlePrintFromHistory = (itemsToPrint, mode = 'ETIQUETAS_DESPACHO') => {
     const list = Array.isArray(itemsToPrint) ? itemsToPrint : [itemsToPrint];
     if (list.length === 0) return;
     const first = list[0] || {};
     const log = first.datos_logistica || {};
-    const presetToUse = mode === 'REMISION_DESPACHO' && selectedPaperPreset === '100x80' ? 'letter' : selectedPaperPreset;
+    const presetToUse =
+      mode === 'REMISION_DESPACHO' && selectedPaperPreset === '100x80'
+        ? 'letter'
+        : selectedPaperPreset;
     printDispatchLabelsOrSheet(
       {
         order_no: first.pedidoNum || 'S/O',
         client_name: first.cliente || 'CLIENTE CDI',
         project_name: first.nombre_proyecto || 'DESPACHO PLANTA',
-        remision: log.guiaRemesa || first.resumenEmpaque?.codigoRemision || `REM-${first.pedidoNum || 'CDI'}`,
+        remision:
+          log.guiaRemesa ||
+          first.resumenEmpaque?.codigoRemision ||
+          `REM-${first.pedidoNum || 'CDI'}`,
         numero_empaque: log.numeroEmpaque || first.resumenEmpaque?.numeroEmpaque || '',
         carrier: log.empresaTransporte || log.tipoTransporte || 'Transporte CDI',
         plate: log.placaMarca || 'S/P',
@@ -61,100 +124,233 @@ function DispatchHistoryTable({
       {
         dispatchMode: mode,
         presetId: presetToUse,
-        orientation: presetToUse === 'letter' || presetToUse === 'a4' ? 'portrait' : 'landscape'
+        orientation:
+          presetToUse === 'letter' || presetToUse === 'a4' ? 'portrait' : 'landscape'
       }
     );
   };
 
-  // Total de unidades despachadas (memorizado)
+  // Total de unidades despachadas
   const totalUnidades = useMemo(
     () => filteredOrders.reduce((sum, o) => sum + (parseInt(o.cantidad) || 1), 0),
     [filteredOrders]
   );
 
-  // Filtrado de la tabla histórica con debounce y memoización
+  // Filtrado de la tabla histórica con búsqueda flexible, rango de fechas y responsable
   const tableRows = useMemo(() => {
-    if (!debouncedTableSearch.trim()) return filteredOrders;
-    return filteredOrders.filter(o => {
+    const fromMs = dateFrom ? new Date(`${dateFrom}T00:00:00`).getTime() : null;
+    const toMs = dateTo ? new Date(`${dateTo}T23:59:59`).getTime() : null;
+
+    return filteredOrders.filter((o) => {
+      if (!o) return false;
       const log = o.datos_logistica || {};
-      return matchesFlexibleSearch(debouncedTableSearch, [
-        o.pedidoNum,
-        o.cliente,
-        o.codArticulo,
-        o.nombre,
-        log.nombreChofer,
-        log.placaMarca,
-        log.guiaRemesa,
-        log.empresaTransporte
-      ]);
+      const pedPkgs = auditByPedidoMap.get(String(o.pedidoNum || '').trim().toUpperCase()) || [];
+      const firstRecPkg = pedPkgs.find((p) => p.recibidoAt) || pedPkgs[0];
+
+      if (debouncedTableSearch.trim()) {
+        const matched = matchesFlexibleSearch(debouncedTableSearch, [
+          o.pedidoNum,
+          o.cliente,
+          o.codArticulo,
+          o.nombre,
+          log.nombreChofer,
+          log.placaMarca,
+          log.guiaRemesa,
+          log.numeroEmpaque,
+          log.empresaTransporte,
+          log.despachadoPor,
+          o.recepcionDespachos?.recibidoPorNombre,
+          firstRecPkg?.recibidoPorNombre,
+          firstRecPkg?.entregadoPor,
+          firstRecPkg?.codigoPaquete
+        ]);
+        if (!matched) return false;
+      }
+
+      if (responsibleFilter !== 'TODOS') {
+        const respMatch =
+          log.despachadoPor === responsibleFilter ||
+          log.nombreChofer === responsibleFilter ||
+          o.recepcionDespachos?.recibidoPorNombre === responsibleFilter ||
+          pedPkgs.some(
+            (p) =>
+              p.recibidoPorNombre === responsibleFilter ||
+              p.despachadoPor === responsibleFilter
+          );
+        if (!respMatch) return false;
+      }
+
+      if (fromMs || toMs) {
+        const refMs = o.fechaDespacho ? new Date(o.fechaDespacho).getTime() : 0;
+        if (fromMs && (!refMs || refMs < fromMs)) return false;
+        if (toMs && (!refMs || refMs > toMs)) return false;
+      }
+
+      if (originFilter !== 'TODOS') {
+        const hasQrPkg = pedPkgs.length > 0;
+        if (originFilter === 'BULTO_QR' && !hasQrPkg) return false;
+        if (originFilter === 'HISTORICO_PEDIDO' && hasQrPkg) return false;
+      }
+
+      return true;
     });
-  }, [filteredOrders, debouncedTableSearch]);
+  }, [filteredOrders, debouncedTableSearch, dateFrom, dateTo, responsibleFilter, originFilter, auditByPedidoMap]);
 
   const renderedTableRows = useMemo(
     () => tableRows.slice(0, visibleTableRows),
     [tableRows, visibleTableRows]
   );
 
+  // Construir filas exportables combinando bultos QR cubiertos y despachos históricos no cubiertos
+  const exportablePackageRows = useMemo(() => {
+    const visiblePedidos = new Set(
+      tableRows.map((o) => String(o?.pedidoNum || '').trim().toUpperCase()).filter(Boolean)
+    );
+    const matchingPkgs = auditDataset.allDeliveredPackages
+      .filter((p) => visiblePedidos.has(p.pedidoNum))
+      .map((p) => ({ ...p, origenRegistro: 'BULTO_QR' }));
+
+    const coveredPedidos = new Set(matchingPkgs.map((p) => p.pedidoNum));
+    const coveredOrderIds = new Set();
+    matchingPkgs.forEach((p) => {
+      (p.linkedOrders || []).forEach((lo) => {
+        if (lo?.id) coveredOrderIds.add(String(lo.id));
+      });
+    });
+
+    const historicalFallbackRows = tableRows
+      .filter((o) => {
+        const pedKey = String(o?.pedidoNum || '').trim().toUpperCase();
+        if (o?.id && coveredOrderIds.has(String(o.id))) return false;
+        if (pedKey && coveredPedidos.has(pedKey)) return false;
+        return true;
+      })
+      .map((o) => {
+        const log = o.datos_logistica || {};
+        return {
+          origenRegistro: 'HISTORICO_PEDIDO',
+          pedidoNum: o.pedidoNum,
+          cliente: o.cliente || '',
+          numeroEmpaque: log.numeroEmpaque || o.resumenEmpaque?.numeroEmpaque || 'HISTÓRICO',
+          codigoRemision: log.guiaRemesa || o.resumenEmpaque?.codigoRemision || `REM-${o.pedidoNum}`,
+          codigoPaquete: (o.resumenEmpaque?.bultosProducto || []).join(', ') || `ÍTEM ${o.codArticulo || 'S/C'}`,
+          consecutivo: 1,
+          totalBultosPedido: o.resumenEmpaque?.totalBultosPedido || 1,
+          codigoUnicoPedido: o.codArticulo || o.pedidoNum,
+          tipoEmpaque: 'HISTÓRICO',
+          productosResumen: `${o.codArticulo || 'S/C'} · ${o.nombre || ''} × ${o.cantidad || 1}`,
+          unidadesTotalesBulto: Number(o.cantidad) || 1,
+          estadoEfectivo: 'DESPACHADO',
+          entregadoPor: 'EMPAQUE / PLANTA',
+          entregadoAt: o.resumenEmpaque?.fechaTransferenciaDespachos || null,
+          recibidoPorNombre: o.recepcionDespachos?.recibidoPorNombre || log.despachadoPor || '',
+          recibidoPorEmail: o.recepcionDespachos?.recibidoPorEmail || '',
+          recibidoAt: o.recepcionDespachos?.ultimoRecibidoAt || null,
+          recibidoMetodo: o.recepcionDespachos ? 'AUDITADO' : 'HISTÓRICO',
+          recibidoObs: o.recepcionDespachos?.observacion || '',
+          despachadoPor: log.despachadoPor || '',
+          despachadoAt: o.fechaDespacho || null,
+          datosLogistica: log
+        };
+      });
+
+    return [...matchingPkgs, ...historicalFallbackRows];
+  }, [tableRows, auditDataset.allDeliveredPackages]);
+
+  const handleExportHistory = async (fmt) => {
+    if (exportablePackageRows.length === 0 || isExporting) return;
+    setIsExporting(true);
+    try {
+      if (fmt === 'EXCEL') {
+        await exportDispatchAuditToExcel(exportablePackageRows, 'Historial_Despachos_CDI');
+      } else {
+        await exportDispatchAuditToPdf(
+          exportablePackageRows,
+          `Salidas registradas: ${tableRows.length}`
+        );
+      }
+    } catch (err) {
+      console.error('Error exportando historial de despachos:', err);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   return (
-    <div className="w-full px-4 md:px-8 p-4 md:p-6 min-h-screen flex flex-col space-y-4">
-      {/* Cabecera del Archivo Histórico de Despachos */}
-      <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-2xl p-4 md:p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-3 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-            <Truck size={28} />
+    <div className="w-full px-4 md:px-6 py-4 min-h-screen flex flex-col space-y-3 bg-[#F4F5F7] dark:bg-[#0B1120]">
+      {/* Cabecera minimalista del Archivo Histórico de Despachos */}
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0">
+            <Truck size={18} />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-lg md:text-xl font-black uppercase theme-text-main tracking-tight">
-                Historial de Despachos (Salida de Planta)
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                Historial de despachos y trazabilidad
               </h2>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
-                Archivo Terminal
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                Archivo terminal
               </span>
             </div>
-            <p className="text-xs md:text-sm font-medium theme-text-muted mt-0.5">
-              Registro histórico y trazabilidad logística de productos despachados fuera de planta.
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Línea de tiempo completa desde Empaque y recepción en Despachos hasta salida al cliente.
             </p>
           </div>
         </div>
 
-        {/* Resumen Métricas y Selector de Vista */}
-        <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex items-center gap-4 bg-[var(--color-base)] px-4 py-2 rounded-xl border border-[var(--color-border)] text-xs md:text-sm">
+        {/* Métricas compactas + Mesa de Recepción + Selector de vista */}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowDispatchReceptionModal(true)}
+            className="h-8 px-3 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums"
+          >
+            <PackageCheck size={14} />
+            <span>Mesa de recepción</span>
+            {auditDataset.kpis.pendingCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-bold">
+                {auditDataset.kpis.pendingCount}
+              </span>
+            )}
+          </button>
+
+          <div className="flex items-center gap-3 bg-slate-50 dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs tabular-nums">
             <div>
-              <span className="theme-text-muted block text-[10px] font-bold uppercase">Lotes Despachados</span>
-              <span className="font-black theme-text-main text-base">{groupedArray.length}</span>
+              <span className="text-slate-500 dark:text-slate-400">Lotes: </span>
+              <strong className="font-bold text-slate-900 dark:text-slate-100">{groupedArray.length}</strong>
             </div>
-            <div className="w-px h-6 bg-[var(--color-border)]" />
+            <div className="w-px h-4 bg-slate-200 dark:bg-slate-700" />
             <div>
-              <span className="theme-text-muted block text-[10px] font-bold uppercase">Unidades Totales</span>
-              <span className="font-black text-emerald-600 dark:text-emerald-400 text-base">{totalUnidades}</span>
+              <span className="text-slate-500 dark:text-slate-400">Unds: </span>
+              <strong className="font-bold text-emerald-700 dark:text-emerald-400">{totalUnidades}</strong>
             </div>
           </div>
 
-          <div className="flex items-center p-1 bg-[var(--color-base)] rounded-xl border border-[var(--color-border)]">
+          <div className="flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
             <button
               type="button"
               onClick={() => setDisplayMode('table')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all ${
+              className={`h-7 flex items-center gap-1 px-2.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
                 displayMode === 'table'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'theme-text-muted hover:theme-text-main'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              <Table size={14} />
+              <Table size={13} />
               <span>Tabla</span>
             </button>
             <button
               type="button"
               onClick={() => setDisplayMode('grid')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all ${
+              className={`h-7 flex items-center gap-1 px-2.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
                 displayMode === 'grid'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'theme-text-muted hover:theme-text-main'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              <Grid size={14} />
+              <Grid size={13} />
               <span>Tarjetas</span>
             </button>
           </div>
@@ -163,35 +359,75 @@ function DispatchHistoryTable({
 
       {/* VISTA 1: TABLA HISTÓRICA DETALLADA */}
       {displayMode === 'table' ? (
-        <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-2xl overflow-hidden shadow-sm flex flex-col flex-1">
-          {/* Barra de búsqueda de la tabla y selector de impresión para Despachos */}
-          <div className="p-3 md:p-4 border-b border-[var(--color-border)] flex flex-wrap items-center gap-3">
-            <div className="relative flex-1 min-w-[220px] max-w-md">
-              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 theme-text-muted" />
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col flex-1">
+          {/* Barra compacta de filtros, impresión y exportación */}
+          <div className="p-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 bg-slate-50/60 dark:bg-slate-900/40">
+            <div className="relative flex-1 min-w-[200px] max-w-xs">
+              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={tableSearch}
-                onChange={e => setTableSearch(e.target.value)}
-                placeholder="Buscar por pedido, producto, cliente, chofer, placa, guía..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl text-xs font-bold theme-bg-input border theme-border outline-none theme-text-primary"
+                onChange={(e) => setTableSearch(e.target.value)}
+                placeholder="Pedido, producto, cliente, receptor, placa..."
+                className="w-full h-8 pl-8 pr-2.5 rounded-lg text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none text-slate-800 dark:text-slate-100 focus:border-[#2E435B]"
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-black uppercase theme-text-muted">Papel / Impresora:</span>
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              aria-label="Fecha desde"
+              className="h-8 px-2 rounded-lg text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+            />
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              aria-label="Fecha hasta"
+              className="h-8 px-2 rounded-lg text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+            />
+
+            <select
+              value={responsibleFilter}
+              onChange={(e) => setResponsibleFilter(e.target.value)}
+              aria-label="Filtrar por responsable"
+              className="h-8 px-2 rounded-lg text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 max-w-[160px]"
+            >
+              <option value="TODOS">Todos los responsables</option>
+              {responsibleOptions.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={originFilter}
+              onChange={(e) => setOriginFilter(e.target.value)}
+              aria-label="Filtrar por tipo de registro"
+              className="h-8 px-2 rounded-lg text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 max-w-[170px]"
+            >
+              <option value="TODOS">Todos (Bultos QR + Históricos)</option>
+              <option value="BULTO_QR">Solo Bultos QR (Empaque)</option>
+              <option value="HISTORICO_PEDIDO">Solo Despachos Históricos</option>
+            </select>
+
+            <div className="flex flex-wrap items-center gap-1.5">
               <select
                 value={selectedPaperPreset}
                 onChange={(e) => setSelectedPaperPreset(e.target.value)}
-                className="px-2.5 py-1.5 rounded-xl text-xs font-black theme-bg-input border theme-border theme-text-main cursor-pointer"
+                aria-label="Tipo de papel"
+                className="h-8 px-2 rounded-lg text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
               >
-                <optgroup label="🏷️ Impresora Térmica">
+                <optgroup label="Impresora térmica">
                   {LABEL_PAGE_PRESETS.filter((p) => p.category === 'termica').map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.label}
                     </option>
                   ))}
                 </optgroup>
-                <optgroup label="📄 Impresora Láser (Hoja)">
+                <optgroup label="Hoja estándar (Láser)">
                   {LABEL_PAGE_PRESETS.filter((p) => p.category === 'hoja').map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.label}
@@ -205,23 +441,40 @@ function DispatchHistoryTable({
                   <button
                     type="button"
                     onClick={() => handlePrintFromHistory(tableRows, 'ETIQUETAS_DESPACHO')}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] uppercase flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium text-xs flex items-center gap-1 cursor-pointer"
                   >
-                    <Printer size={13} /> Etiquetas QR ({tableRows.length})
+                    <Printer size={13} /> QR ({tableRows.length})
                   </button>
                   <button
                     type="button"
                     onClick={() => handlePrintFromHistory(tableRows, 'REMISION_DESPACHO')}
-                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[11px] uppercase flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium text-xs flex items-center gap-1 cursor-pointer"
                   >
-                    <FileText size={13} /> Remisión (Carta/A4)
+                    <FileText size={13} /> Remisión
                   </button>
                 </>
               )}
+
+              <button
+                type="button"
+                disabled={exportablePackageRows.length === 0 || isExporting}
+                onClick={() => handleExportHistory('EXCEL')}
+                className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 disabled:opacity-40 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium text-xs flex items-center gap-1 cursor-pointer"
+              >
+                <FileSpreadsheet size={13} className="text-emerald-600" /> Excel
+              </button>
+              <button
+                type="button"
+                disabled={exportablePackageRows.length === 0 || isExporting}
+                onClick={() => handleExportHistory('PDF')}
+                className="h-8 px-2.5 rounded-lg bg-[#1E293B] hover:bg-[#0F172A] disabled:opacity-40 text-white font-medium text-xs flex items-center gap-1 cursor-pointer"
+              >
+                <FileText size={13} /> PDF
+              </button>
             </div>
 
-            <span className="text-xs theme-text-muted font-bold ml-auto">
-              Mostrando {renderedTableRows.length} de {tableRows.length} ítems
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium ml-auto tabular-nums">
+              {renderedTableRows.length} de {tableRows.length} ítems
             </span>
           </div>
 
@@ -229,110 +482,147 @@ function DispatchHistoryTable({
           <div className="overflow-x-auto flex-1 custom-scrollbar">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="bg-[var(--color-base)] border-b border-[var(--color-border)] uppercase font-black theme-text-muted text-[11px] tracking-wider">
-                  <th className="p-3.5 whitespace-nowrap">Pedido / Cliente</th>
-                  <th className="p-3.5 whitespace-nowrap">Código & Nombre</th>
-                  <th className="p-3.5 text-center whitespace-nowrap">Cant</th>
-                  <th className="p-3.5 whitespace-nowrap">Fecha Despacho</th>
-                  <th className="p-3.5 whitespace-nowrap">Transporte</th>
-                  <th className="p-3.5 whitespace-nowrap">Chofer & Cédula</th>
-                  <th className="p-3.5 whitespace-nowrap">Placa / Marca</th>
-                  <th className="p-3.5 whitespace-nowrap">Guía / Precinto</th>
-                  <th className="p-3.5 text-center whitespace-nowrap">Estado</th>
-                  <th className="p-3.5 text-center whitespace-nowrap">Acción</th>
+                <tr className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 uppercase font-semibold text-slate-500 dark:text-slate-400 text-[11px] tracking-wide">
+                  <th className="py-2.5 px-3 whitespace-nowrap">Pedido / Cliente</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">Código & Producto</th>
+                  <th className="py-2.5 px-3 text-center whitespace-nowrap">Cant</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">Empaque / Bultos</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">Recepción Despachos</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">Salida / Transporte</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">Guía / Remisión</th>
+                  <th className="py-2.5 px-3 text-center whitespace-nowrap">Estado</th>
+                  <th className="py-2.5 px-3 text-center whitespace-nowrap">Acción</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--color-border)]">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {renderedTableRows.map((o) => {
                   const log = o.datos_logistica || {};
-                  const fechaDespachoStr = o.fechaDespacho 
-                    ? new Date(o.fechaDespacho).toLocaleDateString() 
-                    : (o.fechaEntregaPrometida || 'S/F');
+                  const pedPkgs =
+                    auditByPedidoMap.get(String(o.pedidoNum || '').trim().toUpperCase()) || [];
+                  const pkgRec =
+                    pedPkgs.find((p) =>
+                      (p.linkedOrders || []).some((lo) => lo?.id === o.id)
+                    ) || pedPkgs[0];
+
+                  const fechaDespachoStr = o.fechaDespacho
+                    ? formatAuditDateTime(o.fechaDespacho)
+                    : o.fechaEntregaPrometida || 'S/F';
+
+                  const empCode =
+                    log.numeroEmpaque ||
+                    o.resumenEmpaque?.numeroEmpaque ||
+                    pkgRec?.numeroEmpaque ||
+                    '—';
+                  const remCode =
+                    log.guiaRemesa ||
+                    o.resumenEmpaque?.codigoRemision ||
+                    pkgRec?.codigoRemision ||
+                    '—';
+                  const recibidoPor =
+                    o.recepcionDespachos?.recibidoPorNombre ||
+                    pkgRec?.recibidoPorNombre ||
+                    null;
+                  const recibidoFecha =
+                    o.recepcionDespachos?.ultimoRecibidoAt ||
+                    pkgRec?.recibidoAt ||
+                    null;
 
                   return (
-                    <tr 
-                      key={o.id} 
-                      className="hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                    <tr
+                      key={o.id}
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
                       onClick={() => onSelectOrder?.(o)}
                     >
-                      <td className="p-3.5 whitespace-nowrap">
-                        <span className="font-mono font-black text-indigo-600 dark:text-indigo-400 block text-sm">
-                          PED: {o.pedidoNum}
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="font-bold text-slate-900 dark:text-slate-100 block tabular-nums">
+                          #{o.pedidoNum}
                         </span>
-                        <span className="font-bold theme-text-muted uppercase text-[11px] block truncate max-w-[180px]">
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate max-w-[170px]">
                           {o.cliente || 'S/N'}
                         </span>
                       </td>
 
-                      <td className="p-3.5">
-                        <span className="font-mono font-black text-blue-600 dark:text-blue-400 block text-[11px]">
+                      <td className="py-2.5 px-3">
+                        <span className="font-mono font-semibold text-slate-700 dark:text-slate-300 block text-[11px] tabular-nums">
                           {o.codArticulo}
                         </span>
-                        <span className="font-black theme-text-main uppercase block truncate max-w-[240px]">
+                        <span className="font-medium text-slate-800 dark:text-slate-100 block truncate max-w-[220px]">
                           {o.nombre}
                         </span>
                       </td>
 
-                      <td className="p-3.5 text-center whitespace-nowrap">
-                        <span className="px-2 py-1 rounded bg-orange-500/15 text-orange-700 dark:text-orange-400 font-black">
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap tabular-nums">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-semibold">
                           {o.cantidad || 1}
                         </span>
                       </td>
 
-                      <td className="p-3.5 whitespace-nowrap font-mono font-bold theme-text-main">
-                        <div className="flex items-center gap-1">
-                          <Calendar size={13} className="theme-text-muted" />
-                          <span>{fechaDespachoStr}</span>
+                      <td className="py-2.5 px-3 whitespace-nowrap tabular-nums">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
+                            {empCode}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                              pkgRec
+                                ? 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {pkgRec ? 'Bulto QR' : 'Histórico'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {pkgRec ? `${pkgRec.entregadoPor} · ${pkgRec.codigoPaquete}` : 'Empaque / Histórico'}
                         </div>
                       </td>
 
-                      <td className="p-3.5 whitespace-nowrap">
-                        <span className="font-black theme-text-main block">
-                          {log.tipoTransporte || 'No especificado'}
-                        </span>
-                        {log.empresaTransporte && (
-                          <span className="text-[11px] theme-text-muted block">
-                            {log.empresaTransporte}
-                          </span>
+                      <td className="py-2.5 px-3 whitespace-nowrap tabular-nums">
+                        {recibidoPor ? (
+                          <>
+                            <div className="font-medium text-emerald-700 dark:text-emerald-400">
+                              {recibidoPor}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {recibidoFecha ? formatAuditDateTime(recibidoFecha) : 'Auditado'}
+                            </div>
+                          </>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">Salida directa</span>
                         )}
                       </td>
 
-                      <td className="p-3.5 whitespace-nowrap">
-                        <span className="font-bold theme-text-main block">
-                          {log.nombreChofer || '—'}
+                      <td className="py-2.5 px-3 whitespace-nowrap tabular-nums">
+                        <div className="font-medium text-slate-800 dark:text-slate-100">
+                          {log.empresaTransporte || log.tipoTransporte || 'No especificado'}
+                          {log.placaMarca ? ` · ${log.placaMarca}` : ''}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                          <Calendar size={11} />
+                          <span>{fechaDespachoStr}</span>
+                          {log.nombreChofer ? ` · ${log.nombreChofer}` : ''}
+                        </div>
+                      </td>
+
+                      <td className="py-2.5 px-3 whitespace-nowrap font-mono tabular-nums">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200 block">
+                          {remCode}
                         </span>
-                        {log.cedulaChofer && (
-                          <span className="font-mono text-[10px] theme-text-muted block">
-                            ID: {log.cedulaChofer}
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="p-3.5 whitespace-nowrap font-mono font-bold theme-text-main">
-                        {log.placaMarca || '—'}
-                      </td>
-
-                      <td className="p-3.5 whitespace-nowrap">
-                        {log.guiaRemesa ? (
-                          <span className="font-mono font-black text-indigo-600 dark:text-indigo-400 block">
-                            {log.guiaRemesa}
-                          </span>
-                        ) : '—'}
                         {log.precintoSeguridad && (
-                          <span className="font-mono text-[10px] theme-text-muted block">
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
                             Precinto: {log.precintoSeguridad}
                           </span>
                         )}
                       </td>
 
-                      <td className="p-3.5 text-center whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/40 shadow-sm">
-                          <CheckCircle2 size={13} />
-                          <span>DESPACHADO</span>
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/60">
+                          <CheckCircle2 size={11} />
+                          <span>Despachado</span>
                         </span>
                       </td>
 
-                      <td className="p-3.5 text-center whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1.5">
                           <button
                             type="button"
@@ -340,8 +630,8 @@ function DispatchHistoryTable({
                               e.stopPropagation();
                               handlePrintFromHistory([o], 'ETIQUETAS_DESPACHO');
                             }}
-                            title="Imprimir Etiqueta de Despacho (Térmica 100×80 o Hoja Carta)"
-                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] uppercase flex items-center gap-1 transition-colors cursor-pointer"
+                            title="Imprimir etiqueta de despacho"
+                            className="h-7 px-2 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-100 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium text-[11px] flex items-center gap-1 cursor-pointer"
                           >
                             <Printer size={12} /> Etiqueta
                           </button>
@@ -351,9 +641,9 @@ function DispatchHistoryTable({
                               e.stopPropagation();
                               onSelectGroup?.(o.pedidoNum);
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-[var(--color-primary)]/10 hover:bg-[var(--color-primary)]/20 theme-text-main font-black text-[11px] uppercase transition-colors cursor-pointer"
+                            className="h-7 px-2 rounded-md bg-[#1E293B] hover:bg-[#0F172A] text-white font-medium text-[11px] cursor-pointer"
                           >
-                            Ver Lote
+                            Ver lote
                           </button>
                         </div>
                       </td>
@@ -363,11 +653,11 @@ function DispatchHistoryTable({
 
                 {tableRows.length > visibleTableRows && (
                   <tr>
-                    <td colSpan={10} className="p-4 text-center">
+                    <td colSpan={9} className="p-3 text-center">
                       <button
                         type="button"
                         onClick={() => setVisibleTableRows((prev) => prev + 30)}
-                        className="px-5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-black text-xs uppercase cursor-pointer transition-colors"
+                        className="h-8 px-4 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium text-xs cursor-pointer"
                       >
                         Cargar más registros ({tableRows.length - visibleTableRows} restantes)
                       </button>
@@ -377,9 +667,9 @@ function DispatchHistoryTable({
 
                 {tableRows.length === 0 && (
                   <tr>
-                    <td colSpan={10} className="p-12 text-center theme-text-muted">
-                      <Truck size={40} className="mx-auto mb-2 opacity-30" />
-                      <p className="font-black uppercase tracking-wider text-sm">
+                    <td colSpan={9} className="p-10 text-center text-slate-500 dark:text-slate-400">
+                      <Truck size={28} className="mx-auto mb-2 opacity-40" />
+                      <p className="font-medium text-xs">
                         No se encontraron registros de despachos
                       </p>
                     </td>
@@ -392,8 +682,10 @@ function DispatchHistoryTable({
       ) : (
         /* VISTA 2: CUADRÍCULA DE TARJETAS (ORDER CARDS) */
         <div className="space-y-4">
-          <div className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 ${gridColsClass} gap-4 md:gap-5 content-start`}>
-            {paginatedGroups.map(group => {
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 ${gridColsClass} gap-4 md:gap-5 content-start`}
+          >
+            {paginatedGroups.map((group) => {
               const pKey = String(group.pedidoNum || 'S/N').trim();
               const allOrderProducts = ordersByPedidoMap?.get(pKey) || group.products || [];
               return (
@@ -411,28 +703,30 @@ function DispatchHistoryTable({
             })}
             {groupedArray.length === 0 && (
               <div className="col-span-full text-center py-20 theme-text-muted">
-                <Truck size={48} className="mx-auto mb-4 opacity-20" />
-                <p className="font-black uppercase tracking-widest opacity-50">No hay pedidos despachados en el archivo</p>
+                <Truck size={40} className="mx-auto mb-3 opacity-30" />
+                <p className="font-medium text-sm opacity-70">
+                  No hay pedidos despachados en el archivo
+                </p>
               </div>
             )}
           </div>
 
           {totalPages > 1 && (
-            <div className="flex justify-center items-center gap-4 mt-8 pb-10">
-              <button 
-                onClick={() => setCurrentPage?.(p => Math.max(1, p - 1))}
+            <div className="flex justify-center items-center gap-3 mt-6 pb-8">
+              <button
+                onClick={() => setCurrentPage?.((p) => Math.max(1, p - 1))}
                 disabled={currentPage === 1}
-                className="px-6 py-3 rounded-xl font-black uppercase text-base lg:text-lg border theme-border theme-bg-card text-[var(--color-primary)] disabled:opacity-50 hover:bg-[var(--color-primary)] hover:text-[var(--color-surface)] transition-colors"
+                className="h-8 px-3 rounded-lg font-medium text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer"
               >
                 Anterior
               </button>
-              <span className="font-bold text-base lg:text-lg text-[var(--color-primary)] px-2">
+              <span className="font-medium text-xs text-slate-600 dark:text-slate-300 tabular-nums">
                 Página {currentPage} de {totalPages}
               </span>
-              <button 
-                onClick={() => setCurrentPage?.(p => Math.min(totalPages, p + 1))}
+              <button
+                onClick={() => setCurrentPage?.((p) => Math.min(totalPages, p + 1))}
                 disabled={currentPage === totalPages}
-                className="px-6 py-3 rounded-xl font-black uppercase text-base lg:text-lg border theme-border theme-bg-card text-[var(--color-primary)] disabled:opacity-50 hover:bg-[var(--color-primary)] hover:text-[var(--color-surface)] transition-colors"
+                className="h-8 px-3 rounded-lg font-medium text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer"
               >
                 Siguiente
               </button>

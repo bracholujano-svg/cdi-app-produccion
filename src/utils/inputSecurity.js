@@ -386,7 +386,9 @@ const ALLOWED_LOGISTICA_KEYS = new Set([
   'numeroEmpaque',
   'destino',
   'telefonoChofer',
-  'observaciones'
+  'observaciones',
+  'despachadoPor',
+  'fechaSalidaIso'
 ]);
 
 const ALLOWED_TRANSFER_KEYS = new Set([
@@ -488,6 +490,7 @@ const ALLOWED_ORDER_JSONB_KEYS = new Set([
   'packingListCompletada',
   'resumenEmpaque',
   'packingListSnapshot',
+  'recepcionDespachos',
   'metadata',
   'tipoRegistro'
 ]);
@@ -614,6 +617,7 @@ export const sanitizeOrderPayload = (orderObj = {}) => {
     } else if (
       key === 'resumenEmpaque' ||
       key === 'packingListSnapshot' ||
+      key === 'recepcionDespachos' ||
       key === 'metadata' ||
       key === 'alertas_insumos'
     ) {

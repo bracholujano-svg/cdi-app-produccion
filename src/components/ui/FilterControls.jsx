@@ -4,11 +4,14 @@ import { useAppContext } from '../../context/AppContext';
 import { useAppStore } from '../../store/useAppStore';
 import { AREAS } from '../../utils/constants';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { isEmpaquePackageQrPayload } from '../../utils/qrPayloadParser';
 
 function FilterControls({ uniqueClients }) {
     const { 
         areaFilter, setAreaFilter, 
-        gridColumns, setGridColumns 
+        gridColumns, setGridColumns,
+        setScannedQrTarget,
+        setShowDispatchReceptionModal
     } = useAppContext();
     
     const searchTerm = useAppStore(state => state.searchTerm);
@@ -55,10 +58,22 @@ function FilterControls({ uniqueClients }) {
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                 <input
                     type="text"
-                    placeholder="Buscar pedido, artículo o producto..."
+                    placeholder="Buscar pedido, artículo, producto o escanear QR de bulto..."
                     className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#F4F5F7] dark:bg-[#0B1120] font-medium text-sm md:text-base outline-none border border-[#E2E8F0] dark:border-[#1E293B] focus:bg-white dark:focus:bg-slate-900 focus:border-[#2E435B] focus:ring-2 focus:ring-[#D4AF37]/25 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 transition-colors"
                     value={localSearch}
                     onChange={(e) => setLocalSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter' && localSearch.trim()) {
+                            const pkgQr = isEmpaquePackageQrPayload(localSearch.trim());
+                            if (pkgQr) {
+                                e.preventDefault();
+                                setLocalSearch('');
+                                setSearchTerm('');
+                                setScannedQrTarget({ ...pkgQr, triggerSource: 'GLOBAL_SCAN' });
+                                setShowDispatchReceptionModal(true);
+                            }
+                        }
+                    }}
                 />
             </div>
             
